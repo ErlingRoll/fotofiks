@@ -1,0 +1,365 @@
+import hashlib
+import json
+import logging
+import os
+import re
+from contextlib import contextmanager
+from datetime import datetime, timezone
+from functools import lru_cache
+from pathlib import Path
+from struct import error as StructError
+from tempfile import TemporaryDirectory
+from threading import Lock
+from unicodedata import category, normalize
+
+import anyio
+from PIL import ExifTags, Image, ImageOps
+from starlette.applications import Starlette
+from starlette.concurrency import run_in_threadpool
+from starlette.exceptions import HTTPException
+from starlette.middleware.trustedhost import TrustedHostMiddleware
+from starlette.requests import Request
+from starlette.responses import FileResponse, JSONResponse
+from starlette.routing import Mount, Route
+from starlette.staticfiles import StaticFiles
+
+from . import organization, sd_cards
+
+
+ROOT = Path(__file__).resolve().parents[1]
+LIBRARY = Path(os.environ.get("FOTOFIX_MEDIA_DIR", ROOT / ".media")).resolve()
+DIST = ROOT / "dist"
+LOG = logging.getLogger(__name__)
+RAW_PREVIEW = "raw-preview.jpg"
+RAW_PREVIEW_LOCK = Lock()
+PREVIEW_ERRORS = (ImportError, OSError, ValueError, Image.DecompressionBombError)
+
+IMAGES = {
+    ".jpg": "image/jpeg",
+    ".jpeg": "image/jpeg",
+    ".png": "image/png",
+    ".webp": "image/webp",
+    ".gif": "image/gif",
+    ".avif": "image/avif",
+    ".arw": "image/jpeg",
+}
+VIDEOS = {
+    ".mp4": "video/mp4",
+    ".m4v": "video/mp4",
+    ".mov": "video/quicktime",
+    ".webm": "video/webm",
+}
+
+
+def jpeg_preview(image: Image.Image, path: Path, size: int) -> None:
+    image.thumbnail((size, size))
+    image.convert("RGB").save(path, "JPEG", quality=88)
+
+
+def build_raw_preview(original: Path, preview: Path) -> None:
+    import rawpy
+
+    try:
+        with rawpy.imread(str(original)) as raw:
+            image = Image.fromarray(raw.postprocess(half_size=True, use_camera_wb=True))
+            jpeg_preview(image, preview, 2400)
+    except rawpy.LibRawError as error:
+        raise ValueError("Could not decode this RAW image.") from error
+
+
+def raw_preview(directory: Path) -> Path:
+    preview = directory / RAW_PREVIEW
+    if preview.is_file():
+        return preview
+    with RAW_PREVIEW_LOCK:
+        if not preview.is_file():
+            try:
+                with TemporaryDirectory(dir=directory) as temporary:
+                    staged = Path(temporary) / RAW_PREVIEW
+                    build_raw_preview(directory / "original.arw", staged)
+                    staged.replace(preview)
+            except PREVIEW_ERRORS as error:
+                LOG.warning("Could not generate a RAW preview for %s", directory.name, exc_info=True)
+                raise HTTPException(422, "Could not generate a RAW preview.") from error
+    return preview
+
+
+def read_item(directory: Path) -> dict:
+    return json.loads((directory / "item.json").read_text(encoding="utf-8"))
+
+
+def capture_fields(exif: Image.Exif) -> tuple:
+    tags = ExifTags.Base
+    capture = exif.get_ifd(ExifTags.IFD.Exif)
+    return (
+        exif.get(tags.Make), exif.get(tags.Model), capture.get(tags.DateTimeOriginal),
+        capture.get(tags.SubsecTimeOriginal), capture.get(tags.OffsetTimeOriginal),
+        capture.get(tags.BodySerialNumber),
+    )
+
+
+@lru_cache(maxsize=8192)
+def capture_key(original: Path, stem: str) -> str | None:
+    try:
+        if original.suffix == ".arw":
+            # ARW stores EXIF in a TIFF directory even though Pillow cannot open its RAW pixels.
+            exif = Image.Exif()
+            with original.open("rb") as file:
+                exif.load_from_fp(file)
+                fields = capture_fields(exif)
+        else:
+            with Image.open(original) as image:
+                fields = capture_fields(image.getexif())
+    except (OSError, ValueError, SyntaxError, TypeError, StructError, Image.DecompressionBombError):
+        return None
+
+    make, model, taken_at, *details = (
+        value.strip().casefold() if isinstance(value, str) else "" for value in fields
+    )
+    if not make or not model or not re.fullmatch(r"\d{4}:\d{2}:\d{2} \d{2}:\d{2}:\d{2}", taken_at):
+        return None
+    identity = json.dumps([stem.casefold(), make, model, taken_at, *details])
+    return hashlib.sha256(identity.encode()).hexdigest()
+
+
+def library_item(item: dict, labels: dict) -> dict:
+    item_id = item["id"]
+    extension = item["extension"]
+    return {
+        **item,
+        **labels.get(item_id, {"albums": [], "tags": []}),
+        "captureKey": capture_key(LIBRARY / item_id / f"original{extension}", Path(item["name"]).stem)
+        if extension in (".arw", ".jpg", ".jpeg") else None,
+        "previewUrl": f"/api/media/{item_id}/preview" if extension == ".arw" else item["previewUrl"],
+    }
+
+
+def save_import(staged: Path, item_id: str, name: str, extension: str, size: int) -> dict:
+    destination = LIBRARY / item_id
+    if destination.exists():
+        return {"item": read_item(destination), "duplicate": True}
+
+    kind = "image" if extension in IMAGES else "video"
+    original = staged / f"original{extension}"
+    preview = original
+    if extension == ".arw":
+        preview = staged / RAW_PREVIEW
+        try:
+            build_raw_preview(original, preview)
+        except PREVIEW_ERRORS:
+            preview.unlink(missing_ok=True)
+            LOG.warning("Could not generate a RAW preview for %s", item_id, exc_info=True)
+
+    thumbnail = staged / "thumbnail.jpg"
+    if kind == "image" and preview.is_file():
+        try:
+            with Image.open(preview) as image:
+                jpeg_preview(ImageOps.exif_transpose(image), thumbnail, 240)
+        except (OSError, ValueError, Image.DecompressionBombError):
+            thumbnail.unlink(missing_ok=True)
+
+    item = {
+        "id": item_id,
+        "name": name,
+        "extension": extension,
+        "kind": kind,
+        "size": size,
+        "importedAt": datetime.now(timezone.utc).isoformat(),
+        "previewUrl": f"/api/media/{item_id}/preview" if preview.is_file() else None,
+        "thumbnailUrl": f"/api/media/{item_id}/thumbnail" if thumbnail.is_file() else None,
+    }
+    (staged / "item.json").write_text(json.dumps(item, ensure_ascii=False), encoding="utf-8")
+    try:
+        staged.rename(destination)
+    except OSError:
+        if destination.exists():
+            return {"item": read_item(destination), "duplicate": True}
+        raise
+    return {"item": item, "duplicate": False}
+
+
+def list_media(_request: Request) -> JSONResponse:
+    labels = organization.media_labels(LIBRARY)
+    items = [library_item(read_item(path.parent), labels) for path in LIBRARY.glob("*/item.json")]
+    items.sort(key=lambda item: item["importedAt"], reverse=True)
+    return JSONResponse(items)
+
+
+@contextmanager
+def import_staging():
+    staging_root = LIBRARY / ".staging"
+    staging_root.mkdir(parents=True, exist_ok=True)
+    with TemporaryDirectory(dir=staging_root) as temporary:
+        staged = Path(temporary) / "media"
+        staged.mkdir()
+        yield staged
+
+
+def import_result(staged: Path, digest: str, name: str, extension: str, size: int) -> JSONResponse:
+    if size == 0:
+        raise HTTPException(400, "This file is empty.")
+    item = save_import(staged, digest, name, extension, size)
+    labels = organization.media_labels(LIBRARY, digest) if item["duplicate"] else {}
+    item["item"] = library_item(item["item"], labels)
+    return JSONResponse(item, status_code=200 if item["duplicate"] else 201)
+
+
+async def import_media(request: Request) -> JSONResponse:
+    if request.headers.get("content-type") != "application/octet-stream":
+        raise HTTPException(415, "Send the original file as application/octet-stream.")
+
+    name = request.query_params.get("name", "").replace("\\", "/").rsplit("/", 1)[-1]
+    extension = Path(name).suffix.lower()
+    if extension not in IMAGES and extension not in VIDEOS:
+        raise HTTPException(415, "This file format is not supported.")
+
+    with import_staging() as staged:
+        total = 0
+        digest = hashlib.sha256()
+        async with await anyio.open_file(staged / f"original{extension}", "wb") as output:
+            async for chunk in request.stream():
+                await output.write(chunk)
+                digest.update(chunk)
+                total += len(chunk)
+
+        return await run_in_threadpool(import_result, staged, digest.hexdigest(), name, extension, total)
+
+
+def list_sd_cards(_request: Request) -> JSONResponse:
+    cards = sd_cards.connected_cards()
+    return JSONResponse(
+        {"supported": sd_cards.SUPPORTED, "cards": [card.display() for card in cards]},
+        headers={"Cache-Control": "no-store"},
+    )
+
+
+def selected_card(request: Request) -> sd_cards.SdCard:
+    card_id = request.path_params["card_id"]
+    matches = [card for card in sd_cards.connected_cards() if card.id == card_id]
+    if not matches:
+        raise HTTPException(410, "The selected SD card is disconnected.")
+    if len(matches) > 1:
+        raise HTTPException(409, "Multiple drives have this card's volume ID. Disconnect the other drive and retry.")
+    return matches[0]
+
+
+def list_sd_media(request: Request) -> JSONResponse:
+    card = selected_card(request)
+    return JSONResponse(sd_cards.card_media(card, IMAGES.keys() | VIDEOS.keys()))
+
+
+def import_sd_media(request: Request) -> JSONResponse:
+    if request.headers.get("content-type") != "application/octet-stream":
+        raise HTTPException(415, "Invalid SD card import request.")
+
+    card = selected_card(request)
+    try:
+        source = sd_cards.media_file(card, request.query_params.get("path", ""))
+    except ValueError as error:
+        raise HTTPException(400, str(error)) from error
+    except OSError as error:
+        raise HTTPException(404, "This file is unavailable on the SD card.") from error
+    extension = source.suffix.lower()
+    if extension not in IMAGES and extension not in VIDEOS:
+        raise HTTPException(415, "This file format is not supported.")
+
+    with import_staging() as staged:
+        original = staged / f"original{extension}"
+        digest = hashlib.sha256()
+        total = 0
+        try:
+            with source.open("rb") as input_file, original.open("wb") as output:
+                while chunk := input_file.read(1024 * 1024):
+                    digest.update(chunk)
+                    output.write(chunk)
+                    total += len(chunk)
+        except OSError as error:
+            LOG.warning("Could not copy an SD card file.", exc_info=True)
+            raise HTTPException(409, "Could not copy this file. Check the card connection and available disk space.") from error
+
+        return import_result(staged, digest.hexdigest(), source.name, extension, total)
+
+
+def media_directory(item_id: str) -> Path:
+    directory = LIBRARY / item_id
+    if not re.fullmatch(r"[0-9a-f]{64}", item_id) or not (directory / "item.json").is_file():
+        raise HTTPException(404, "Media item not found.")
+    return directory
+
+
+async def change_media_labels(request: Request) -> JSONResponse:
+    try:
+        body = await request.json()
+    except ValueError as error:
+        raise HTTPException(400, "Invalid organization request.") from error
+    if not isinstance(body, dict):
+        raise HTTPException(400, "Invalid organization request.")
+
+    item_ids = body.get("itemIds")
+    kind = body.get("kind")
+    action = body.get("action")
+    name = body.get("name")
+    if not isinstance(item_ids, list) or not item_ids or not all(isinstance(item_id, str) for item_id in item_ids):
+        raise HTTPException(400, "Select at least one file.")
+    if kind not in ("album", "tag") or action not in ("add", "remove") or not isinstance(name, str):
+        raise HTTPException(400, "Choose an album or tag to add or remove.")
+    name = normalize("NFC", " ".join(name.split()))
+    if not 1 <= len(name) <= 64 or any(category(character) in ("Cc", "Cs") for character in name):
+        raise HTTPException(400, "Enter a name between 1 and 64 characters.")
+
+    labels = await run_in_threadpool(apply_media_labels, list(dict.fromkeys(item_ids)), kind, action, name)
+    return JSONResponse(labels)
+
+
+def apply_media_labels(item_ids: list[str], kind: str, action: str, name: str) -> dict:
+    for item_id in item_ids:
+        media_directory(item_id)
+    return organization.update_labels(LIBRARY, item_ids, kind, action, name)
+
+
+def get_media(request: Request) -> FileResponse:
+    directory = media_directory(request.path_params["item_id"])
+    variant = request.path_params["variant"]
+
+    extension = read_item(directory)["extension"]
+    if variant == "thumbnail":
+        path, media_type = directory / "thumbnail.jpg", "image/jpeg"
+    elif variant == "preview" and extension == ".arw":
+        path, media_type = raw_preview(directory), "image/jpeg"
+    elif variant == "preview":
+        path = directory / f"original{extension}"
+        media_type = (IMAGES if extension in IMAGES else VIDEOS)[extension]
+    else:
+        raise HTTPException(404, "Preview not found.")
+
+    if not path.is_file():
+        raise HTTPException(404, "Preview not found.")
+    return FileResponse(path, media_type=media_type, headers={"X-Content-Type-Options": "nosniff"})
+
+
+def home(_request: Request) -> FileResponse:
+    index = DIST / "index.html"
+    if not index.is_file():
+        raise HTTPException(404, "Build the frontend with npm run build or use npm run dev.")
+    return FileResponse(index, media_type="text/html")
+
+
+async def http_error(_request: Request, error: HTTPException) -> JSONResponse:
+    return JSONResponse({"detail": error.detail}, status_code=error.status_code, headers=error.headers)
+
+
+routes = [
+    Route("/api/media", list_media),
+    Route("/api/media", import_media, methods=["POST"]),
+    Route("/api/media/labels", change_media_labels, methods=["PATCH"]),
+    Route("/api/media/{item_id}/{variant}", get_media),
+    Route("/api/sd-cards", list_sd_cards),
+    Route("/api/sd-cards/{card_id}/media", list_sd_media),
+    Route("/api/sd-cards/{card_id}/import", import_sd_media, methods=["POST"]),
+    Route("/", home),
+]
+if (DIST / "assets").is_dir():
+    routes.append(Mount("/assets", StaticFiles(directory=DIST / "assets")))
+
+app = Starlette(routes=routes, exception_handlers={HTTPException: http_error})
+app.add_middleware(TrustedHostMiddleware, allowed_hosts=["127.0.0.1", "localhost"])

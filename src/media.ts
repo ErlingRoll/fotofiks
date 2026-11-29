@@ -1,0 +1,131 @@
+export interface MediaLabels {
+  albums: string[]
+  tags: string[]
+}
+
+export interface MediaItem extends MediaLabels {
+  id: string
+  name: string
+  extension: string
+  kind: 'image' | 'video'
+  size: number
+  importedAt: string
+  captureKey: string | null
+  previewUrl: string | null
+  thumbnailUrl: string | null
+}
+
+export interface LibraryItem extends MediaLabels {
+  id: string
+  versions: [MediaItem] | [jpeg: MediaItem, raw: MediaItem]
+}
+
+export interface ImportResponse {
+  item: MediaItem
+  duplicate: boolean
+}
+
+const extensions = [
+  '.jpg', '.jpeg', '.png', '.webp', '.gif', '.avif', '.arw',
+  '.mp4', '.m4v', '.mov', '.webm',
+]
+
+export const acceptedFiles = extensions.join(',')
+
+export function isMediaFile(file: File) {
+  const extension = file.name.slice(file.name.lastIndexOf('.')).toLowerCase()
+  return extensions.includes(extension)
+}
+
+export async function listMedia(): Promise<MediaItem[]> {
+  const response = await fetch('/api/media')
+  if (!response.ok) throw new Error('Could not load the library.')
+  return response.json()
+}
+
+export async function importMedia(file: File): Promise<ImportResponse> {
+  const query = new URLSearchParams({ name: file.name })
+  const response = await fetch(`/api/media?${query}`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/octet-stream' },
+    body: file,
+  })
+
+  return readResponse(response, 'Could not import the file.')
+}
+
+export interface LabelChange {
+  kind: 'album' | 'tag'
+  action: 'add' | 'remove'
+  name: string
+}
+
+export async function changeMediaLabels(itemIds: string[], change: LabelChange): Promise<Record<string, MediaLabels>> {
+  const response = await fetch('/api/media/labels', {
+    method: 'PATCH',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ itemIds, ...change }),
+  })
+  return readResponse(response, 'Could not save the organization change.')
+}
+
+export async function readResponse<T>(response: Response, fallback: string): Promise<T> {
+  if (!response.ok) {
+    const error = await response.json().catch(() => null)
+    throw new Error(error?.detail ?? fallback)
+  }
+  return response.json()
+}
+
+export function mergeMedia(current: MediaItem[], incoming: MediaItem[]) {
+  const byId = new Map(current.map((item) => [item.id, item]))
+  for (const item of incoming) byId.set(item.id, item)
+  return [...byId.values()].sort((a, b) => b.importedAt.localeCompare(a.importedAt) || a.id.localeCompare(b.id))
+}
+
+export function groupMedia(items: MediaItem[]): LibraryItem[] {
+  const byCapture = new Map<string, MediaItem[]>()
+  for (const item of items) {
+    if (!item.captureKey) continue
+    const matching = byCapture.get(item.captureKey)
+    if (matching) matching.push(item)
+    else byCapture.set(item.captureKey, [item])
+  }
+
+  return items.flatMap<LibraryItem>((item) => {
+    const matches = item.captureKey ? byCapture.get(item.captureKey) : undefined
+    if (matches?.length === 2) {
+      const [newer, earlier] = matches
+      const [raw, jpeg] = newer.extension === '.arw' ? [newer, earlier] : [earlier, newer]
+      if (raw.extension === '.arw' && (jpeg.extension === '.jpg' || jpeg.extension === '.jpeg')) {
+        if (item.id !== newer.id) return []
+        return [{
+          // Keep the first imported file's identity when its companion arrives later.
+          id: earlier.id,
+          versions: [jpeg, raw],
+          albums: [...new Set([...jpeg.albums, ...raw.albums])],
+          tags: [...new Set([...jpeg.tags, ...raw.tags])],
+        }]
+      }
+    }
+    return [{ id: item.id, versions: [item], albums: item.albums, tags: item.tags }]
+  })
+}
+
+export function displayedVersion(item: LibraryItem, rawPreferences: Set<string>): MediaItem {
+  const [primary, raw] = item.versions
+  return raw && rawPreferences.has(raw.id) ? raw : primary
+}
+
+export function formatType(extension: string) {
+  if (extension === '.jpg' || extension === '.jpeg') return 'JPEG'
+  if (extension === '.arw') return 'RAW'
+  return extension.slice(1).toUpperCase()
+}
+
+export function formatSize(bytes: number) {
+  if (bytes < 1024) return `${bytes} B`
+  if (bytes < 1024 ** 2) return `${(bytes / 1024).toFixed(0)} KB`
+  if (bytes < 1024 ** 3) return `${(bytes / 1024 ** 2).toFixed(1)} MB`
+  return `${(bytes / 1024 ** 3).toFixed(1)} GB`
+}
