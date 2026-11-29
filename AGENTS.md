@@ -11,6 +11,13 @@
 - Before starting more work on an existing feature branch, pull and merge the latest `main` into that branch with `git pull --no-rebase origin main`. Resolve merge conflicts before continuing, and coordinate with the owner if a resolution would affect their in-progress work.
 - If `main` cannot be fetched or merged, report the blocker before starting feature work.
 
+## Review and ship features
+
+- Have a subagent review every feature diff against the requirements and check the validation results before publishing it to `main`. If you cannot start a subagent, tell the user and hand off the branch, diff, and check results so a human can review the code manually or another worker can take over and arrange the review.
+- Fix the issues the reviewer finds, rerun the relevant checks, and send the updated diff back for review. Repeat until the checks pass and the reviewer explicitly approves the final code.
+- Once the final code is approved, always merge the feature branch into `main` and push it to `origin/main`. If branch protection requires a pull request, use the required merge process to land the feature on `main`.
+- If it becomes clear that further fixes cannot meet the acceptance criteria, stop. Tell the user what failed, what you tried, and why the feature cannot pass review. Keep unapproved code off `main`.
+
 ## Hand off your changes
 
 - Review the diff and stage only files that belong to your task. In your handoff, include your branch name, what changed, and how you verified it.
