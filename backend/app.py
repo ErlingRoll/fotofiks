@@ -6,6 +6,7 @@ import re
 from contextlib import contextmanager
 from datetime import datetime, timezone
 from functools import lru_cache
+from io import BytesIO
 from pathlib import Path
 from struct import error as StructError
 from tempfile import TemporaryDirectory
@@ -19,11 +20,11 @@ from starlette.concurrency import run_in_threadpool
 from starlette.exceptions import HTTPException
 from starlette.middleware.trustedhost import TrustedHostMiddleware
 from starlette.requests import Request
-from starlette.responses import FileResponse, JSONResponse
+from starlette.responses import FileResponse, JSONResponse, Response
 from starlette.routing import Mount, Route
 from starlette.staticfiles import StaticFiles
 
-from . import organization, sd_cards
+from . import organization, project_edits, sd_cards
 
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -337,6 +338,72 @@ def get_media(request: Request) -> FileResponse:
     return FileResponse(path, media_type=media_type, headers={"X-Content-Type-Options": "nosniff"})
 
 
+def list_projects(_request: Request) -> JSONResponse:
+    projects = project_edits.list_records(LIBRARY / ".projects", "project.json")
+    projects.sort(key=lambda project: (project["name"].casefold(), project["id"]))
+    return JSONResponse(projects)
+
+
+async def create_project(request: Request) -> JSONResponse:
+    body = await project_edits.read_payload(request)
+    project = await run_in_threadpool(project_edits.create_project, LIBRARY / ".projects", body.get("name"))
+    return JSONResponse(project, status_code=201)
+
+
+def requested_project(request: Request) -> Path:
+    return project_edits.project_directory(LIBRARY / ".projects", request.path_params["project_id"])
+
+
+def list_project_edits(request: Request) -> JSONResponse:
+    edits = project_edits.list_records(requested_project(request) / "edits", "edit.json")
+    edits.sort(key=lambda edit: edit["createdAt"], reverse=True)
+    return JSONResponse(edits)
+
+
+def edit_source(body: dict) -> tuple[Path, dict, dict]:
+    source_id = body.get("sourceId")
+    if not isinstance(source_id, str):
+        raise HTTPException(400, "Select an image to edit.")
+    directory = media_directory(source_id)
+    item = read_item(directory)
+    if item["extension"] not in IMAGES:
+        raise HTTPException(415, "Select an image to edit.")
+    source = directory / f'original{item["extension"]}'
+    return source, item, project_edits.read_adjustments(body)
+
+
+def render_edit_preview(request: Request, body: dict) -> Response:
+    requested_project(request)
+    source, _, settings = edit_source(body)
+    if source.suffix == ".arw":
+        source = raw_preview(source.parent)
+    output = BytesIO()
+    project_edits.render(source, settings, preview=True).save(output, "PNG", compress_level=1)
+    return Response(output.getvalue(), media_type="image/png", headers={"Cache-Control": "no-store"})
+
+
+async def preview_project_edit(request: Request) -> Response:
+    body = await project_edits.read_payload(request)
+    return await run_in_threadpool(render_edit_preview, request, body)
+
+
+def save_project_edit(request: Request, body: dict) -> dict:
+    project = requested_project(request)
+    source, item, settings = edit_source(body)
+    return project_edits.save_edit(project, item, source, settings)
+
+
+async def create_project_edit(request: Request) -> JSONResponse:
+    body = await project_edits.read_payload(request)
+    edit = await run_in_threadpool(save_project_edit, request, body)
+    return JSONResponse(edit, status_code=201)
+
+
+def get_project_edit(request: Request) -> FileResponse:
+    path = project_edits.edit_image(requested_project(request), request.path_params["edit_id"])
+    return FileResponse(path, media_type="image/png", headers={"X-Content-Type-Options": "nosniff"})
+
+
 def home(_request: Request) -> FileResponse:
     index = DIST / "index.html"
     if not index.is_file():
@@ -353,6 +420,12 @@ routes = [
     Route("/api/media", import_media, methods=["POST"]),
     Route("/api/media/labels", change_media_labels, methods=["PATCH"]),
     Route("/api/media/{item_id}/{variant}", get_media),
+    Route("/api/projects", list_projects),
+    Route("/api/projects", create_project, methods=["POST"]),
+    Route("/api/projects/{project_id}/preview", preview_project_edit, methods=["POST"]),
+    Route("/api/projects/{project_id}/edits", list_project_edits),
+    Route("/api/projects/{project_id}/edits", create_project_edit, methods=["POST"]),
+    Route("/api/projects/{project_id}/edits/{edit_id}/image", get_project_edit),
     Route("/api/sd-cards", list_sd_cards),
     Route("/api/sd-cards/{card_id}/media", list_sd_media),
     Route("/api/sd-cards/{card_id}/import", import_sd_media, methods=["POST"]),

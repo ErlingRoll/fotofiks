@@ -45,3 +45,10 @@ Open [Fotofix](http://127.0.0.1:8000).
 - Open a photo or video and enter a tag or album name below the preview. Type a new name or pick an existing one. A file can belong to several albums and have several tags.
 - Use **Select** to add or remove tags and albums across multiple files. Search by filename and use the album and tag filters to narrow the library.
 - Fotofix saves album membership and tags in `organization.sqlite3` alongside the imported originals. Albums appear in the filter while they contain files.
+
+## Edit images in a project
+
+- Choose **New project**, enter a name, and create it. Use the **Project** picker to switch projects or clear the selection.
+- Select a photo in the library and choose **Edit image**. For a paired JPEG and RAW photo, choose the source version first. The editor supports rotation, horizontal flip, centered crop presets, brightness, contrast, and saturation.
+- Choose **Save copy** to create a separate PNG in the selected project. Each save creates a new copy and leaves the original files intact. RAW copies use a full-resolution RAW render, and animated images are edited as a still of the first frame.
+- Use **Saved edits** to reopen a copy. Choose **Download copy** to save it elsewhere or **View original** to return to its source. Project records and copies live under `.projects` inside the media storage directory.
