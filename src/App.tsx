@@ -215,6 +215,8 @@ export default function App() {
   const [progress, setProgress] = useState<ImportProgress | null>(null)
   const [result, setResult] = useState<ImportResult | null>(null)
   const fileInput = useRef<HTMLInputElement>(null)
+  const editButton = useRef<HTMLButtonElement>(null)
+  const restoreEditFocus = useRef(false)
   const folderInput = useRef<HTMLInputElement>(null)
   const importMenu = useRef<HTMLDetailsElement>(null)
   const dragDepth = useRef(0)
@@ -233,8 +235,16 @@ export default function App() {
   const allVisibleChecked = visibleItems.length > 0 && editItems.length === visibleItems.length
   const currentItem = projectItems?.find((item) => item.id === selectedProjectId) ?? projectItems?.[0]
   const currentIndex = currentItem && projectItems ? projectItems.indexOf(currentItem) : -1
+  const photoEditorOpen = editorItem?.kind === 'image'
   const previewName = view === 'library' ? preview?.name : selectedEdit?.name ?? (currentItem?.title || currentItem?.name)
   const projectId = project?.id
+
+  useEffect(() => {
+    if (!editorItem && restoreEditFocus.current) {
+      restoreEditFocus.current = false
+      editButton.current?.focus()
+    }
+  }, [editorItem])
 
   useEffect(() => {
     let active = true
@@ -274,6 +284,7 @@ export default function App() {
       setProjectError('')
       setSelectedProjectId(null)
       setSelectedEdit(null)
+      setEditorItem(null)
     }
     setProject(next)
     saveActiveProject(next)
@@ -294,11 +305,16 @@ export default function App() {
     }
     setBulkMode(false)
     setCheckedIds(new Set())
-    setView('library')
+    openLibrary()
+  }
+
+  function closeEditor() {
+    restoreEditFocus.current = true
+    setEditorItem(null)
   }
 
   function showSavedItem(item: ProjectItem) {
-    setEditorItem(null)
+    closeEditor()
     setProjectItems((current) => current?.map((entry) => entry.id === item.id ? item : entry) ?? null)
     setProjectRevision((current) => current + 1)
     toast.success('Changes saved.')
@@ -320,6 +336,12 @@ export default function App() {
 
   function chooseProjectMedia() {
     setBulkMode(true)
+    openLibrary()
+  }
+
+  function openLibrary() {
+    if (photoEditorOpen && working) return
+    setEditorItem(null)
     setView('library')
   }
 
@@ -459,7 +481,7 @@ export default function App() {
 
   function importFiles(files: File[]) {
     if (!files.length) return
-    if (!importing.current) setView('library')
+    if (!importing.current) openLibrary()
     const supported = files.filter(isMediaFile)
     void importSources(async () => supported.map((file) => ({
       name: file.name,
@@ -508,10 +530,16 @@ export default function App() {
         : editItems.length === 1 ? 'Add copy to project' : `Add ${editItems.length} copies to project`}
     </button>
   )
+  const dropOverlay = dragging && !progress && (
+    <div className="drop-overlay">
+      <ArrowDownToLine size={29} aria-hidden="true" />
+      <span>Release to import</span>
+    </div>
+  )
 
   return (
     <div
-      className="workspace"
+      className={photoEditorOpen ? 'workspace workspace--editing-photo' : 'workspace'}
       onDragEnter={dragEnter}
       onDragLeave={dragLeave}
       onDragOver={(event) => {
@@ -535,7 +563,8 @@ export default function App() {
         </h1>
         <div className="workspace-switcher">
           <nav className="workspace-nav" aria-label="Workspace">
-            <button type="button" aria-current={view === 'library' ? 'page' : undefined} onClick={() => setView('library')}>
+            <button type="button" aria-current={view === 'library' ? 'page' : undefined}
+              disabled={photoEditorOpen && working} onClick={openLibrary}>
               <Images size={16} aria-hidden="true" /> Library
             </button>
             <button type="button" aria-current={view === 'project' ? 'page' : undefined} onClick={() => setView('project')}>
@@ -570,7 +599,7 @@ export default function App() {
               </button>
               <SdCardSource busy={Boolean(progress)} onImport={(card) => {
                 if (importMenu.current) importMenu.current.open = false
-                setView('library')
+                openLibrary()
                 importSdCard(card)
               }} />
             </div>
@@ -648,7 +677,7 @@ export default function App() {
         <div className="sidebar-head flex-wrap">
           <h2 id="project-media-title">Project media</h2>
           {projectItems && <span className="item-count" aria-label={`${projectItems.length} items`}>{projectItems.length}</span>}
-          <button className="library-action ml-auto" type="button" onClick={chooseProjectMedia}>
+          <button className="library-action ml-auto" type="button" disabled={photoEditorOpen && working} onClick={chooseProjectMedia}>
             <Plus size={15} aria-hidden="true" /> Add media
           </button>
         </div>
@@ -667,7 +696,9 @@ export default function App() {
             <button key={item.id} type="button"
               className={`library-entry project-entry ${!selectedEdit && item.id === currentItem?.id ? 'is-selected' : ''}`}
               aria-current={!selectedEdit && item.id === currentItem?.id ? true : undefined}
+              disabled={photoEditorOpen && working}
               onClick={() => {
+                if (editorItem && editorItem.id !== item.id) setEditorItem(null)
                 setSelectedProjectId(item.id)
                 setSelectedEdit(null)
               }}>
@@ -686,7 +717,7 @@ export default function App() {
         </div>
       </aside>
 
-      <main className="preview">
+      <main className="preview" hidden={photoEditorOpen}>
         <div className="preview-head">
           <div className="preview-name">
             {view === 'project' ? <PanelsTopLeft size={17} aria-hidden="true" /> : <ImageIcon size={17} aria-hidden="true" />}
@@ -718,16 +749,11 @@ export default function App() {
               </button>
             </StudioEmpty> : <StudioEmpty title="Start a project" icon={PanelsTopLeft}
               description="Create or select a project to edit copies and build an album." />)}
-          {dragging && !progress && (
-            <div className="drop-overlay">
-              <ArrowDownToLine size={29} aria-hidden="true" />
-              <span>Release to import</span>
-            </div>
-          )}
+          {dropOverlay}
         </div>
       </main>
 
-      <aside className="inspector" aria-label="Workspace controls">
+      <aside className="inspector" aria-label="Workspace controls" hidden={photoEditorOpen}>
         {project && view === 'project' && <ProjectEditPicker key={project.id} project={project} selected={selectedEdit}
           onSelect={setSelectedEdit} />}
         {view === 'library' && (
@@ -764,7 +790,8 @@ export default function App() {
         {view === 'project' && currentItem && !selectedEdit && (
           <section className="inspector-section" aria-label="Edit project media">
             <h2>{currentItem.kind === 'video' ? 'Video' : 'Photo'}</h2>
-            <button className="button button-secondary" type="button" disabled={working || creatingProject} onClick={() => setEditorItem(currentItem)}>
+            <button className="button button-secondary" type="button" ref={editButton}
+              disabled={working || creatingProject} onClick={() => setEditorItem(currentItem)}>
               <Pencil size={16} aria-hidden="true" /> {currentItem.kind === 'video' ? 'Edit video' : 'Edit photo'}
             </button>
             {currentItem.editedUrl && (
@@ -804,7 +831,8 @@ export default function App() {
         </section>}
       </aside>
       {project && editorItem && (
-        <ProjectItemEditor project={project} item={editorItem} onClose={() => setEditorItem(null)} onSaved={showSavedItem} />
+        <ProjectItemEditor project={project} item={editorItem} onClose={closeEditor} onSaved={showSavedItem}
+          onSavingChange={photoEditorOpen ? setWorking : undefined}>{dropOverlay}</ProjectItemEditor>
       )}
     </div>
   )
