@@ -65,12 +65,14 @@ class AlbumExportTests(unittest.TestCase):
             "adjustments": project_edits.DEFAULT_ADJUSTMENTS | {"saturation": -100},
         })
         project_media.reorder_items(self.project, [second["id"], first["id"]])
+        project_media.set_cover(self.project, first['id'])
 
         html = album_export.album_preview(self.project).body.decode()
         self.assertIn("/album/assets/", html)
         self.assertIn("My little &lt;garden&gt;", html)
         self.assertIn("&lt;Bloom&gt; &quot;day&quot;", html)
         self.assertLess(html.index("A moment in blue"), html.index("My little &lt;garden&gt;"))
+        self.assertIn(f'class="album-cover"><img src="/api/projects/{self.project.name}/album/assets/{first["id"]}"', html)
         preview = album_export.album_asset(self.project, first["id"])
         self.assertEqual(preview.media_type, "image/png")
         self.assertEqual(asyncio.run(read_file_prefix(preview)), (206, b"\x89PNG"))
@@ -96,6 +98,7 @@ class AlbumExportTests(unittest.TestCase):
             self.assertIn('class="artsy"', offline)
             self.assertIn('src="media/001.mp4"', offline)
             self.assertIn('src="media/002.png"', offline)
+            self.assertIn('class="album-cover"><img src="media/002.png"', offline)
             self.assertNotIn("/api/", offline)
             with Image.open(BytesIO(archive.read("media/001-poster.jpg"))) as poster:
                 self.assertEqual(poster.size, (96, 64))
@@ -119,6 +122,7 @@ class AlbumExportTests(unittest.TestCase):
         project_media.update_item(self.project, item["id"], {
             "overlay": {"icon": "norway", "position": "top-left", "size": "large"},
         })
+        project_media.set_cover(self.project, item['id'])
 
         job_id = self.start_job("preview")
         status = self.wait_for_job(job_id)
@@ -127,7 +131,7 @@ class AlbumExportTests(unittest.TestCase):
         self.assertIn("-album-preview.zip", response.headers["Content-Disposition"])
         self.assertEqual(asyncio.run(read_file_prefix(response)), (206, b"PK\x03\x04"))
         with ZipFile(response.path) as archive:
-            self.assertIn('src="media/001.jpg"', archive.read("index.html").decode())
+            self.assertIn('class="album-cover"><img src="media/001.jpg"', archive.read("index.html").decode())
             with Image.open(BytesIO(archive.read("media/001.jpg"))) as image:
                 self.assertEqual(image.size, (1200, 800))
                 bg_red, bg_green, bg_blue = image.getpixel((70, 45))

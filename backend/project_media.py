@@ -5,6 +5,7 @@ import os
 import re
 import shutil
 import sqlite3
+from base64 import b64encode
 from collections import Counter
 from collections.abc import Iterator
 from contextlib import closing, contextmanager
@@ -16,6 +17,9 @@ from unicodedata import category, normalize
 from uuid import uuid4
 from weakref import WeakValueDictionary
 
+from anyio import CancelScope
+from PIL import Image
+from starlette.concurrency import run_in_threadpool
 from starlette.exceptions import HTTPException
 from starlette.responses import FileResponse
 
@@ -45,6 +49,12 @@ def transaction(project: Path) -> Iterator[sqlite3.Connection]:
                 source_id TEXT UNIQUE NOT NULL,
                 position INTEGER NOT NULL,
                 record TEXT NOT NULL
+            )
+        """)
+        database.execute("""
+            CREATE TABLE IF NOT EXISTS album_settings (
+                singleton INTEGER PRIMARY KEY CHECK (singleton = 1),
+                cover_id TEXT NOT NULL
             )
         """)
         database.execute("BEGIN IMMEDIATE")
@@ -79,6 +89,7 @@ def display_item(item: dict) -> dict:
         "previewUrl": f"{base}/preview?v={revision}",
         "thumbnailUrl": f"{base}/thumbnail?v={revision}",
         "originalUrl": f"{base}/original",
+        "editedUrl": f"{base}/edited" if item['kind'] == 'image' else None,
     }
 
 
@@ -90,6 +101,44 @@ def list_items(project: Path) -> list[dict]:
         if not database.execute("SELECT 1 FROM sqlite_master WHERE name = 'items'").fetchone():
             return []
         return [display_item(item) for item in load_items(database)]
+
+
+def current_cover(database: sqlite3.Connection) -> str | None:
+    if not database.execute("SELECT 1 FROM sqlite_master WHERE name = 'album_settings'").fetchone():
+        return None
+    result = database.execute('SELECT cover_id FROM album_settings WHERE singleton = 1').fetchone()
+    return result[0] if result else None
+
+
+def album_contents(project: Path) -> tuple[list[dict], str | None]:
+    if not (project / 'items.sqlite3').is_file():
+        return [], None
+    with closing(connect(project)) as database, database:
+        database.execute('BEGIN')
+        if not database.execute("SELECT 1 FROM sqlite_master WHERE name = 'items'").fetchone():
+            return [], None
+        return [display_item(item) for item in load_items(database)], current_cover(database)
+
+
+def get_cover(project: Path) -> str | None:
+    if not (project / 'items.sqlite3').is_file():
+        return None
+    with closing(connect(project)) as database:
+        return current_cover(database)
+
+
+def set_cover(project: Path, item_id: object) -> str | None:
+    if item_id is not None and not isinstance(item_id, str):
+        raise HTTPException(400, 'Choose a photo from this project as the album cover.')
+    with transaction(project) as database:
+        if item_id is None:
+            database.execute('DELETE FROM album_settings WHERE singleton = 1')
+        else:
+            item = load_item(database, item_id)
+            if item['kind'] != 'image':
+                raise HTTPException(400, 'Choose a photo as the album cover.')
+            database.execute('INSERT OR REPLACE INTO album_settings VALUES (1, ?)', (item_id,))
+    return item_id
 
 
 def get_item(project: Path, item_id: str) -> dict:
@@ -205,6 +254,7 @@ def reorder_items(project: Path, item_ids: object) -> list[dict]:
 def remove_item(project: Path, item_id: str) -> list[dict]:
     with transaction(project) as database:
         item = load_item(database, item_id)
+        database.execute('DELETE FROM album_settings WHERE cover_id = ?', (item_id,))
         database.execute("DELETE FROM items WHERE id = ?", (item_id,))
         remaining = [display_item(other) for other in load_items(database)]
     with _files_guard:
@@ -220,16 +270,17 @@ def pin_file(source: Path, destination: Path) -> None:
 
 
 @contextmanager
-def snapshot(project: Path) -> Iterator[list[tuple[dict, Path]]]:
+def snapshot(project: Path) -> Iterator[tuple[list[tuple[dict, Path]], str | None]]:
     with TemporaryDirectory(dir=project) as temporary:
         originals = []
         with transaction(project) as database:
+            cover_id = current_cover(database)
             for item in load_items(database):
                 source = original_path(project, item)
                 pinned = Path(temporary) / f'{item["id"]}{source.suffix}'
                 pin_file(source, pinned)
                 originals.append((display_item(item), pinned))
-        yield originals
+        yield originals, cover_id
 
 
 def photo_preview_source(source: Path) -> Path:
@@ -239,11 +290,11 @@ def photo_preview_source(source: Path) -> Path:
     return source
 
 
-def pin_source(project: Path, item: dict, temporary: Path) -> Path:
+def pin_source(project: Path, item: dict, temporary: Path, *, preview: bool = True) -> Path:
     original = original_path(project, item)
     with transaction(project) as database:
         load_item(database, item["id"])
-        source = photo_preview_source(original)
+        source = photo_preview_source(original) if preview else original
         pinned = temporary / source.name
         pin_file(source, pinned)
     return pinned
@@ -258,6 +309,54 @@ def render_draft(project: Path, item: dict, settings: dict, overlay: dict | None
         with project_edits.render(source, settings, preview=True, overlay=overlay) as image:
             image.save(output, "PNG", compress_level=1)
         return output.getvalue(), "image/png"
+
+
+def png_data_url(image: Image.Image) -> str:
+    output = BytesIO()
+    image.save(output, 'PNG', compress_level=1)
+    return 'data:image/png;base64,' + b64encode(output.getvalue()).decode('ascii')
+
+
+def render_photo_layers(project: Path, item: dict, settings: dict, overlay: dict | None) -> dict:
+    if item['kind'] != 'image':
+        raise HTTPException(400, 'Layered preview is available for photos.')
+    with TemporaryDirectory(dir=project) as temporary:
+        source = pin_source(project, item, Path(temporary))
+        with project_edits.render(source, settings, preview=True) as image:
+            result = {'url': png_data_url(image), 'width': image.width, 'height': image.height, 'caption': None}
+            if overlay and (placement := photo_overlay.layout(*image.size, overlay)):
+                badge, x, y, margin = placement
+                with badge:
+                    result['caption'] = {'url': png_data_url(badge), 'x': x, 'y': y, 'margin': margin,
+                                         'width': badge.width, 'height': badge.height}
+        return result
+
+
+class EditedPhotoResponse(FileResponse):
+    def __init__(self, path: Path, filename: str, temporary: TemporaryDirectory):
+        super().__init__(path, filename=filename, headers={'Cache-Control': 'no-store', 'X-Content-Type-Options': 'nosniff'})
+        self.temporary = temporary
+
+    async def __call__(self, scope, receive, send) -> None:
+        try:
+            await super().__call__(scope, receive, send)
+        finally:
+            with CancelScope(shield=True):
+                await run_in_threadpool(self.temporary.cleanup)
+
+
+def download_edited_photo(project: Path, item: dict) -> FileResponse:
+    if item['kind'] != 'image':
+        raise HTTPException(404, 'Only photos can be downloaded as an edited image.')
+    temporary = TemporaryDirectory(dir=project, ignore_cleanup_errors=True)
+    try:
+        folder = Path(temporary.name)
+        source = pin_source(project, item, folder, preview=False)
+        rendered = project_edits.write_photo(source, folder / 'edited', item)
+        return EditedPhotoResponse(rendered, f"{Path(item['name']).stem}-edited{rendered.suffix}", temporary)
+    except BaseException:
+        temporary.cleanup()
+        raise
 
 
 def preview_lock(path: Path):

@@ -60,7 +60,7 @@ def figure(item: dict, source: str, poster: str | None = None) -> str:
     return f'<figure class="{style}">{media}{caption(item)}</figure>'
 
 
-def gallery(title: str, figures: list[str]) -> str:
+def gallery(title: str, figures: list[str], cover_url: str | None = None) -> str:
     if figures:
         label = "item" if len(figures) == 1 else "items"
         summary = f"<p>{len(figures)} {label}</p>"
@@ -68,7 +68,8 @@ def gallery(title: str, figures: list[str]) -> str:
     else:
         summary = ""
         body = '<p class="empty">Add photos or videos to see your album here.</p>'
-    return TEMPLATE.substitute(title=escape(title), summary=summary, gallery=body)
+    cover = f'<div class="album-cover"><img src="{escape(cover_url, quote=True)}" alt=""></div>' if cover_url else ''
+    return TEMPLATE.substitute(title=escape(title), summary=summary, cover=cover, gallery=body)
 
 
 def project_name(project: Path) -> str:
@@ -77,11 +78,13 @@ def project_name(project: Path) -> str:
 
 def album_preview(project: Path) -> HTMLResponse:
     base = f"/api/projects/{project.name}/album/assets"
+    items, cover_id = project_media.album_contents(project)
     figures = [
         figure(item, f"{base}/{item['id']}", item.get("thumbnailUrl"))
-        for item in project_media.list_items(project)
+        for item in items
     ]
-    return HTMLResponse(gallery(project_name(project), figures), headers=ALBUM_SECURITY)
+    return HTMLResponse(gallery(project_name(project), figures, f'{base}/{cover_id}' if cover_id else None),
+                        headers=ALBUM_SECURITY)
 
 
 def album_asset(project: Path, asset_id: str) -> FileResponse:
@@ -154,7 +157,7 @@ def reserve_export(project: Path, quality: str) -> ExportJob:
         return job
 
 
-def archive_media(archive: ZipFile, folder: Path, item: dict, source: Path, index: int, *, preview: bool) -> str:
+def archive_media(archive: ZipFile, folder: Path, item: dict, source: Path, index: int, *, preview: bool) -> tuple[str, str]:
     basename = f"media/{index:03}"
     poster_url = None
     if item["kind"] == "video":
@@ -164,37 +167,34 @@ def archive_media(archive: ZipFile, folder: Path, item: dict, source: Path, inde
         poster_url = f"{basename}-poster.jpg"
         archive.writestr(poster_url, video_render.poster(target))
     else:
-        with project_edits.render(source, item["adjustments"], preview=preview, overlay=item.get("overlay")) as image:
-            alpha = image.mode == "RGBA"
-            extension = "png" if alpha else "jpg"
-            url = f"{basename}.{extension}"
-            target = folder / f"render.{extension}"
-            if alpha:
-                image.save(target, "PNG")
-            else:
-                image.save(target, "JPEG", quality=86 if preview else 94, optimize=True, subsampling=0)
+        target = project_edits.write_photo(source, folder / 'render', item, preview=preview)
+        url = basename + target.suffix
     archive.write(target, url)
     target.unlink()
-    return figure(item, url, poster_url)
+    return figure(item, url, poster_url), url
 
 
 def write_archive(
-    folder: Path, title: str, snapshot: list[tuple[dict, Path]], job: ExportJob,
+    folder: Path, title: str, snapshot: list[tuple[dict, Path]], cover_id: str | None, job: ExportJob,
 ) -> None:
     figures = []
+    cover_url = None
     with ZipFile(folder / "album.zip", "w") as archive:
         for index, (item, source) in enumerate(snapshot, 1):
             try:
-                figures.append(archive_media(archive, folder, item, source, index, preview=job.quality == "preview"))
+                markup, url = archive_media(archive, folder, item, source, index, preview=job.quality == "preview")
+                figures.append(markup)
+                if item['id'] == cover_id:
+                    cover_url = url
             except HTTPException as error:
                 raise HTTPException(error.status_code, f'{item["name"]}: {error.detail}') from error
             with JOBS_LOCK:
                 job.completed = index
-        archive.writestr("index.html", gallery(title, figures))
+        archive.writestr("index.html", gallery(title, figures, cover_url))
 
 
 def build_export(
-    job: ExportJob, title: str, snapshot: list[tuple[dict, Path]], resources: ExitStack,
+    job: ExportJob, title: str, snapshot: list[tuple[dict, Path]], cover_id: str | None, resources: ExitStack,
 ) -> None:
     with JOBS_LOCK:
         job.state = "running"
@@ -203,7 +203,7 @@ def build_export(
     try:
         with resources:
             folder = TemporaryDirectory(prefix="fotofix-album-", ignore_cleanup_errors=True)
-            write_archive(Path(folder.name), title, snapshot, job)
+            write_archive(Path(folder.name), title, snapshot, cover_id, job)
     except HTTPException as error:
         message = str(error.detail)
     except Exception:
@@ -229,7 +229,7 @@ def start_export(project: Path, *, quality: str = "full") -> JSONResponse:
     job = reserve_export(project, quality)
     try:
         with ExitStack() as resources:
-            snapshot = resources.enter_context(project_media.snapshot(project))
+            snapshot, cover_id = resources.enter_context(project_media.snapshot(project))
             if not snapshot:
                 raise HTTPException(400, "Add at least one photo or video before exporting.")
             title = project_name(project)
@@ -239,7 +239,7 @@ def start_export(project: Path, *, quality: str = "full") -> JSONResponse:
             job.total = len(snapshot)
             result = job.report()
             owned = resources.pop_all()
-            worker = Thread(target=build_export, args=(job, title, snapshot, owned), daemon=True)
+            worker = Thread(target=build_export, args=(job, title, snapshot, cover_id, owned), daemon=True)
             try:
                 worker.start()
             except RuntimeError:

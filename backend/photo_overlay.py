@@ -48,6 +48,10 @@ def read_overlay(value: object, kind: str) -> dict | None:
         if not isinstance(choice, str) or choice not in options:
             raise HTTPException(400, 'Choose a valid icon, position, size and style.')
         result[key] = choice
+    if (point := value.get('point')) is not None:
+        if not isinstance(point, dict) or any(type(point.get(axis)) is not int or not 0 <= point[axis] <= 1000 for axis in ('x', 'y')):
+            raise HTTPException(400, 'Choose a caption position within the photo.')
+        result['point'] = {'x': point['x'], 'y': point['y']}
     return result if text or result['icon'] != 'none' else None
 
 
@@ -144,18 +148,29 @@ def make_badge(width: int, height: int, size: int, overlay: dict) -> Image.Image
     return badge
 
 
-def apply(image: Image.Image, overlay: dict) -> None:
-    width, height = image.size
-    short_side = min(image.size)
+def layout(width: int, height: int, overlay: dict) -> tuple[Image.Image, int, int, int] | None:
+    short_side = min(width, height)
     margin = round(short_side * 0.05)
     font_size = max(1, round(short_side * SCALES[overlay['size']]))
     badge = make_badge(width - 2 * margin, height - 2 * margin, font_size, overlay)
     if badge is None:
+        return None
+    vertical, horizontal = overlay['position'].split('-')
+    point = overlay.get('point') or {
+        'x': {'left': 0, 'center': 500, 'right': 1000}[horizontal],
+        'y': {'top': 0, 'bottom': 1000}[vertical],
+    }
+    x = margin + (width - 2 * margin - badge.width) * point['x'] // 1000
+    y = margin + (height - 2 * margin - badge.height) * point['y'] // 1000
+    return badge, x, y, margin
+
+
+def apply(image: Image.Image, overlay: dict) -> None:
+    placement = layout(*image.size, overlay)
+    if placement is None:
         return
+    badge, x, y, _ = placement
     with badge:
-        vertical, horizontal = overlay['position'].split('-')
-        x = {'left': margin, 'center': (width - badge.width) // 2, 'right': width - margin - badge.width}[horizontal]
-        y = margin if vertical == 'top' else height - margin - badge.height
         if image.mode == 'RGBA':
             image.alpha_composite(badge, (x, y))
         else:

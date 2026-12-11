@@ -1,12 +1,22 @@
 import { readResponse } from './media'
 import type { ImageAdjustments } from './projects'
 
+export interface CaptionPoint { x: number; y: number }
+
 export interface PhotoOverlay {
   text: string
   icon: 'none' | 'flower' | 'heart' | 'sparkles' | 'mountain' | 'norway' | 'denmark' | 'sweden'
   position: `${'top' | 'bottom'}-${'left' | 'center' | 'right'}`
   size: 'small' | 'medium' | 'large'
   appearance: 'rose' | 'paper' | 'dusk'
+  point?: CaptionPoint
+}
+
+export interface PhotoDraft {
+  url: string
+  width: number
+  height: number
+  caption: { url: string; x: number; y: number; width: number; height: number; margin: number } | null
 }
 
 export interface ProjectItem {
@@ -25,6 +35,7 @@ export interface ProjectItem {
   previewUrl: string
   thumbnailUrl?: string | null
   originalUrl: string
+  editedUrl: string | null
 }
 
 function itemsUrl(projectId: string) {
@@ -37,6 +48,20 @@ function request(method: string, body: object, signal?: AbortSignal): RequestIni
 
 export async function listProjectItems(projectId: string, signal: AbortSignal): Promise<ProjectItem[]> {
   return readResponse(await fetch(itemsUrl(projectId), { signal }), 'Could not load the project media.')
+}
+
+function albumCoverUrl(projectId: string) {
+  return `/api/projects/${encodeURIComponent(projectId)}/album/cover`
+}
+
+export async function getAlbumCover(projectId: string, signal: AbortSignal): Promise<string | null> {
+  const response = await fetch(albumCoverUrl(projectId), { signal })
+  return (await readResponse<{ coverItemId: string | null }>(response, 'Could not load the album cover.')).coverItemId
+}
+
+export async function setAlbumCover(projectId: string, coverItemId: string | null): Promise<string | null> {
+  const response = await fetch(albumCoverUrl(projectId), request('PATCH', { coverItemId }))
+  return (await readResponse<{ coverItemId: string | null }>(response, 'Could not save the album cover.')).coverItemId
 }
 
 export async function addProjectItems(projectId: string, sourceIds: string[]): Promise<{ items: ProjectItem[]; added: number }> {
@@ -65,4 +90,10 @@ export async function previewProjectItem(projectId: string, itemId: string, adju
   const response = await fetch(`${itemsUrl(projectId)}/${itemId}/preview`, request('POST', { adjustments, overlay }, signal))
   if (!response.ok) await readResponse(response, 'Could not render the preview.')
   return response.blob()
+}
+
+export async function previewPhotoLayers(projectId: string, itemId: string, adjustments: ImageAdjustments,
+  overlay: PhotoOverlay | null, signal: AbortSignal): Promise<PhotoDraft> {
+  const response = await fetch(`${itemsUrl(projectId)}/${itemId}/preview?layers=1`, request('POST', { adjustments, overlay }, signal))
+  return readResponse(response, 'Could not render the photo preview.')
 }

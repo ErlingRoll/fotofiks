@@ -1,10 +1,11 @@
-import { useEffect, useId, useRef, useState, type FormEvent } from 'react'
+import { useEffect, useId, useMemo, useRef, useState, type FormEvent } from 'react'
 import {
   LuFlipHorizontal2 as FlipHorizontal, LuRotateCcw as RotateLeft, LuRotateCw as RotateRight,
   LuSlidersHorizontal as Sliders, LuSticker as Sticker, LuType as Type, LuX as Close,
 } from 'react-icons/lu'
-import { previewProjectItem, updateProjectItem, type PhotoOverlay, type ProjectItem } from './projectMedia'
+import { previewPhotoLayers, previewProjectItem, updateProjectItem, type PhotoDraft, type PhotoOverlay, type ProjectItem } from './projectMedia'
 import type { ImageAdjustments, Project } from './projects'
+import PhotoDraftPreview from './PhotoDraftPreview'
 import PhotoOverlayControls, { emptyPhotoOverlay } from './PhotoOverlayControls'
 import './editor.css'
 
@@ -49,15 +50,21 @@ export function ProjectItemEditor({ project, item, onClose, onSaved }: {
   const [panel, setPanel] = useState<'adjust' | 'text' | 'overlay'>('adjust')
   const [playingSaved, setPlayingSaved] = useState(video)
   const [playbackFailed, setPlaybackFailed] = useState(false)
-  const [preview, setPreview] = useState<{ url: string; adjustments: ImageAdjustments; overlay: PhotoOverlay | null } | null>(null)
+  const [preview, setPreview] = useState<{
+    url: string; photo?: PhotoDraft; adjustments: ImageAdjustments; overlay: PhotoOverlay | null
+  } | null>(null)
   const [attempt, setAttempt] = useState(0)
   const [previewError, setPreviewError] = useState('')
   const [saveError, setSaveError] = useState('')
   const [saving, setSaving] = useState(false)
   const looksChanged = sliders.some(([key]) => adjustments[key] !== (item.adjustments?.[key] ?? defaults[key]))
   const needsPreview = !video || !playingSaved || looksChanged
-  const visibleOverlay = !video && (overlay.text.trim() || overlay.icon !== 'none') ? overlay : null
-  const previewMatchesDraft = preview?.adjustments === adjustments && preview.overlay === visibleOverlay
+  const { text: onPhotoText, icon, size, position, appearance } = overlay
+  // Free placement only moves the already-rendered caption layer, so it needs no new request.
+  const draftOverlay = useMemo<PhotoOverlay | null>(() =>
+    !video && (onPhotoText.trim() || icon !== 'none') ? { text: onPhotoText, icon, size, position, appearance } : null,
+  [video, onPhotoText, icon, size, position, appearance])
+  const previewMatchesDraft = preview?.adjustments === adjustments && preview.overlay === draftOverlay
   const waitingOnPreview = needsPreview && !previewMatchesDraft && !previewError
   const readyToSave = (video && !looksChanged) || (previewMatchesDraft && !previewError)
 
@@ -73,8 +80,13 @@ export function ProjectItemEditor({ project, item, onClose, onSaved }: {
     setPreviewError('')
     const timeout = window.setTimeout(async () => {
       try {
-        const blob = await previewProjectItem(project.id, item.id, adjustments, visibleOverlay, controller.signal)
-        if (!controller.signal.aborted) setPreview({ url: URL.createObjectURL(blob), adjustments, overlay: visibleOverlay })
+        if (video) {
+          const blob = await previewProjectItem(project.id, item.id, adjustments, null, controller.signal)
+          if (!controller.signal.aborted) setPreview({ url: URL.createObjectURL(blob), adjustments, overlay: null })
+        } else {
+          const photo = await previewPhotoLayers(project.id, item.id, adjustments, draftOverlay, controller.signal)
+          if (!controller.signal.aborted) setPreview({ url: photo.url, photo, adjustments, overlay: draftOverlay })
+        }
       } catch (error) {
         if (!controller.signal.aborted) {
           setPreviewError(error instanceof Error ? error.message : 'Could not update the preview.')
@@ -85,11 +97,11 @@ export function ProjectItemEditor({ project, item, onClose, onSaved }: {
       window.clearTimeout(timeout)
       controller.abort()
     }
-  }, [adjustments, attempt, item.id, needsPreview, project.id, video, visibleOverlay])
+  }, [adjustments, attempt, item.id, needsPreview, project.id, video, draftOverlay])
 
   const previewUrl = preview?.url
   useEffect(() => {
-    return () => { if (previewUrl) URL.revokeObjectURL(previewUrl) }
+    return () => { if (previewUrl?.startsWith('blob:')) URL.revokeObjectURL(previewUrl) }
   }, [previewUrl])
 
   function applyAdjustments(change: Partial<ImageAdjustments>) {
@@ -117,7 +129,7 @@ export function ProjectItemEditor({ project, item, onClose, onSaved }: {
     setSaveError('')
     try {
       onSaved(await updateProjectItem(project.id, item.id, {
-        ...text, adjustments, ...(video ? {} : { overlay: visibleOverlay }),
+        ...text, adjustments, ...(video ? {} : { overlay: draftOverlay ? overlay : null }),
       }))
     } catch (error) {
       setSaveError(error instanceof Error ? error.message : 'Could not save this edit.')
@@ -150,6 +162,12 @@ export function ProjectItemEditor({ project, item, onClose, onSaved }: {
                   <video src={item.previewUrl} poster={item.thumbnailUrl ?? undefined} controls playsInline preload="none" aria-label={item.name}
                     onError={() => setPlaybackFailed(true)} />
                 ) : <p role="alert">Video playback is unavailable.</p>
+              ) : preview?.photo ? (
+                <PhotoDraftPreview draft={preview.photo} point={overlay.point}
+                  onMove={panel === 'overlay' && previewMatchesDraft && !saving ? (point) => {
+                    setOverlay((current) => ({ ...current, point }))
+                    setSaveError('')
+                  } : undefined} />
               ) : (previewUrl || !video) && (
                 <img src={previewUrl ?? item.previewUrl} alt="Edit preview" />
               )}

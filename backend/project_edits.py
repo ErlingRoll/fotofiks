@@ -203,6 +203,17 @@ def video_filter(settings: dict) -> str:
     return ",".join(filters)
 
 
+def write_photo(source: Path, target: Path, item: dict, *, preview: bool = False) -> Path:
+    with render(source, item['adjustments'], preview=preview, overlay=item.get('overlay')) as image:
+        if image.mode == 'RGBA':
+            path = target.with_suffix('.png')
+            image.save(path, 'PNG')
+        else:
+            path = target.with_suffix('.jpg')
+            image.save(path, 'JPEG', quality=86 if preview else 94, optimize=True, subsampling=0)
+    return path
+
+
 def save_edit(project: Path, item: dict, source: Path, settings: dict) -> dict:
     image = render(source, settings)
     edit_id = uuid4().hex

@@ -43,8 +43,9 @@ export default function PhotoOverlayControls({ overlay, onChange }: {
       <div className="ff-editor-overlay-fields">
         <label className="ff-editor-field">
           Placement
-          <select className="field" aria-label="Caption placement" value={overlay.position}
-            onChange={(event) => onChange({ ...overlay, position: event.currentTarget.value as PhotoOverlay['position'] })}>
+          <select className="field" aria-label="Caption placement" value={overlay.point ? 'custom' : overlay.position}
+            onChange={(event) => onChange({ ...overlay, position: event.currentTarget.value as PhotoOverlay['position'], point: undefined })}>
+            {overlay.point && <option value="custom" disabled>Custom</option>}
             {positions.map(([position, label]) => <option key={position} value={position}>{label}</option>)}
           </select>
         </label>
@@ -58,6 +59,9 @@ export default function PhotoOverlayControls({ overlay, onChange }: {
           </select>
         </label>
       </div>
+      {(overlay.text.trim() || overlay.icon !== 'none') && (
+        <p className="ff-editor-placement-hint">Drag the caption on the photo or focus it and use the arrow keys.</p>
+      )}
       <div className="ff-editor-adjustments">
         <p className="ff-editor-section-title">Caption style</p>
         <div className="ff-editor-style-options" role="group" aria-label="Caption style">

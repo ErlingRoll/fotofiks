@@ -97,6 +97,7 @@
 .ff-editor-preview {
   position: relative;
   display: grid;
+  container-type: size;
   min-width: 0;
   min-height: 0;
   place-items: center;
@@ -116,6 +117,23 @@
 .ff-editor-preview img {
   filter: drop-shadow(0 10px 20px #0b091560);
 }
+
+.ff-editor-photo-frame {
+  position: relative;
+  width: min(100%, calc(100cqh * var(--ff-photo-ratio)));
+  aspect-ratio: var(--ff-photo-ratio);
+}
+
+.ff-editor-photo-badge {
+  position: absolute;
+  display: block;
+  outline-offset: 3px;
+}
+
+.ff-editor-photo-badge img { display: block; filter: none; pointer-events: none; }
+button.ff-editor-photo-badge { touch-action: none; cursor: grab; }
+button.ff-editor-photo-badge:active { cursor: grabbing; }
+.ff-editor-placement-hint { margin-top: -12px; color: #c4bed3; font-size: 11px; }
 
 .ff-editor-status {
   position: absolute;

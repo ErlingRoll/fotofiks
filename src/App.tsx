@@ -22,7 +22,7 @@ import {
   type ImportResponse, type LabelChange, type LibraryItem, type MediaItem,
 } from './media'
 import { readActiveProject, saveActiveProject, type ImageEdit, type Project } from './projects'
-import { addProjectItems, listProjectItems, orderProjectItems, removeProjectItem, type ProjectItem } from './projectMedia'
+import { addProjectItems, getAlbumCover, listProjectItems, orderProjectItems, removeProjectItem, setAlbumCover, type ProjectItem } from './projectMedia'
 import { importCardFile, listCardFiles, SdCardDisconnectedError, type SdCard } from './sdCards'
 import { readRawPreferences, saveRawPreferences } from './settings'
 
@@ -195,6 +195,7 @@ export default function App() {
   const [view, setView] = useState<'library' | 'project'>(() => readActiveProject() ? 'project' : 'library')
   const [project, setProject] = useState<Project | null>(null)
   const [projectItems, setProjectItems] = useState<ProjectItem[] | null>(null)
+  const [coverItemId, setCoverItemId] = useState<string | null>(null)
   const [projectError, setProjectError] = useState('')
   const [projectAttempt, setProjectAttempt] = useState(0)
   const [projectRevision, setProjectRevision] = useState(0)
@@ -253,8 +254,11 @@ export default function App() {
   useEffect(() => {
     if (!projectId) return
     const controller = new AbortController()
-    listProjectItems(projectId, controller.signal).then((loaded) => {
-      if (!controller.signal.aborted) setProjectItems(loaded)
+    Promise.all([listProjectItems(projectId, controller.signal), getAlbumCover(projectId, controller.signal)]).then(([loaded, cover]) => {
+      if (!controller.signal.aborted) {
+        setProjectItems(loaded)
+        setCoverItemId(cover)
+      }
     }).catch((error) => {
       if (!controller.signal.aborted) setProjectError(error instanceof Error ? error.message : 'Could not load project media.')
     })
@@ -266,6 +270,7 @@ export default function App() {
     if (activeProjectId.current !== nextId) {
       activeProjectId.current = nextId
       setProjectItems(null)
+      setCoverItemId(null)
       setProjectError('')
       setSelectedProjectId(null)
       setSelectedEdit(null)
@@ -350,9 +355,20 @@ export default function App() {
     void mutateProject(async () => {
       const remaining = await removeProjectItem(project.id, currentItem.id)
       setProjectItems(remaining)
+      setCoverItemId((current) => current && remaining.some(({ id }) => id === current) ? current : null)
       setSelectedProjectId((remaining[currentIndex] ?? remaining.at(-1))?.id ?? null)
       setProjectRevision((current) => current + 1)
       toast.success('Copy removed from the project.')
+    })
+  }
+
+  function toggleCover() {
+    if (!project || currentItem?.kind !== 'image') return
+    const nextCover = coverItemId === currentItem.id ? null : currentItem.id
+    void mutateProject(async () => {
+      setCoverItemId(await setAlbumCover(project.id, nextCover))
+      setProjectRevision((current) => current + 1)
+      toast.success(nextCover ? 'Album cover updated.' : 'Album cover cleared.')
     })
   }
 
@@ -639,7 +655,9 @@ export default function App() {
               </span>
               <span className="min-w-0 flex-1">
                 <span className="block truncate text-[13px] font-semibold" title={item.title || item.name}>{item.title || item.name}</span>
-                <span className="mt-1 block text-[11px] text-muted">{item.kind === 'video' ? 'Video' : 'Photo'} · {formatType(item.extension)}</span>
+                <span className="mt-1 block text-[11px] text-muted">{item.kind === 'video' ? 'Video' : 'Photo'} · {formatType(item.extension)}
+                  {item.id === coverItemId && ' · Cover'}
+                </span>
               </span>
             </button>
           )) : <p className="sidebar-message">Copies added to a project appear here.</p>}
@@ -738,6 +756,16 @@ export default function App() {
             <button className="button button-secondary" type="button" disabled={working || creatingProject} onClick={() => setEditorItem(currentItem)}>
               <Pencil size={16} aria-hidden="true" /> {currentItem.kind === 'video' ? 'Edit video' : 'Edit photo'}
             </button>
+            {currentItem.editedUrl && (
+              <a className="button button-secondary" href={currentItem.editedUrl} download>
+                <ArrowDownToLine size={16} aria-hidden="true" /> Download edited photo
+              </a>
+            )}
+            {currentItem.kind === 'image' && (
+              <button className="button button-secondary" type="button" disabled={working || creatingProject} onClick={toggleCover}>
+                <ImageIcon size={16} aria-hidden="true" /> {coverItemId === currentItem.id ? 'Remove album cover' : 'Use as album cover'}
+              </button>
+            )}
             {(currentItem.title || currentItem.caption) && (
               <div className={`item-caption caption-${currentItem.style}`}>
                 {currentItem.title && <h3>{currentItem.title}</h3>}

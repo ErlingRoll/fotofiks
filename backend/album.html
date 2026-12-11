@@ -28,6 +28,15 @@
       text-wrap: balance;
     }
     header p { margin: 0; color: #c4bed3; font-size: .9rem; }
+    header:has(.album-cover) { padding-top: clamp(1.5rem, 5vw, 3.5rem); }
+    .album-cover {
+      width: min(100%, 76rem);
+      margin: clamp(1.5rem, 4vw, 3rem) auto 0;
+      overflow: hidden;
+      border: 1px solid #322943;
+      border-radius: .9rem;
+    }
+    .album-cover img { max-height: min(80rem, max(88svh, 67vw)); }
     main {
       max-width: 76rem;
       margin: 0 auto;
@@ -82,6 +91,7 @@
   <header>
     <h1>$title</h1>
     $summary
+    $cover
   </header>
   <main>$gallery</main>
 </body>

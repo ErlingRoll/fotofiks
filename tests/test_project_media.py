@@ -1,5 +1,6 @@
 import asyncio
 import unittest
+from base64 import b64decode
 from concurrent.futures import ThreadPoolExecutor
 from io import BytesIO
 from pathlib import Path
@@ -75,7 +76,8 @@ class ProjectMediaTest(unittest.TestCase):
         self.assertEqual(conflict.exception.status_code, 409)
         self.assertEqual(project_media.list_items(self.project), [second, revised])
 
-        with project_media.snapshot(self.project) as snapshot:
+        with project_media.snapshot(self.project) as (snapshot, cover):
+            self.assertIsNone(cover)
             self.assertEqual([item for item, _ in snapshot], [second, revised])
             self.assertEqual(project_media.remove_item(self.project, second["id"]), [revised])
             self.assertEqual(snapshot[0][1].read_bytes(), video[1].read_bytes())
@@ -118,14 +120,64 @@ class ProjectMediaTest(unittest.TestCase):
         self.assertEqual(read_response(project_media.preview_response(self.project, cleared)), (200, plain))
         self.assertEqual(project_media.original_path(self.project, cleared).read_bytes(), original)
 
+    def test_free_caption_position_matches_the_layer_and_baked_preview(self):
+        photo = self.source('cove.png')
+        item, = project_media.add_items(self.project, [photo])['items']
+        overlay = {'text': 'Cove', 'icon': 'heart', 'point': {'x': 700, 'y': 550}}
+        saved = project_media.update_item(self.project, item['id'], {'overlay': overlay})
+        layers = project_media.render_photo_layers(self.project, saved, saved['adjustments'], saved['overlay'])
+        caption = layers['caption']
+        self.assertEqual(saved['overlay']['point'], overlay['point'])
+        self.assertNotEqual(saved['previewUrl'], item['previewUrl'])
+        self.assertGreater(caption['x'], 20)
+        self.assertGreater(caption['y'], 13)
+        self.assertEqual(caption['x'], caption['margin'] + (60 - 2 * caption['margin'] - caption['width']) * 700 // 1000)
+        _, baked = read_response(project_media.preview_response(self.project, saved))
+        with (Image.open(BytesIO(b64decode(layers['url'].split(',')[1]))) as base,
+              Image.open(BytesIO(b64decode(caption['url'].split(',')[1]))) as badge,
+              Image.open(BytesIO(baked)) as exported):
+            base.paste(badge, (caption['x'], caption['y']), badge)
+            self.assertIsNone(ImageChops.difference(base, exported).getbbox())
+
+    def test_download_edited_photo_keeps_full_dimensions_and_removes_temp_files(self):
+        photo, source = self.source('window.png')
+        Image.new('RGBA', (1800, 1300), (150, 180, 200, 120)).save(source)
+        item, = project_media.add_items(self.project, [(photo, source)])['items']
+        saved = project_media.update_item(self.project, item['id'], {'overlay': {'text': 'Postcard', 'icon': 'flower'}})
+        response = project_media.download_edited_photo(self.project, saved)
+        self.assertIn('window-edited.png', response.headers['Content-Disposition'])
+        self.assertEqual(response.media_type, 'image/png')
+        status, data = read_response(response)
+        self.assertEqual(status, 200)
+        with Image.open(BytesIO(data)) as image:
+            self.assertEqual(image.size, (1800, 1300))
+            self.assertEqual(image.getchannel('A').getextrema(), (120, 255))
+        self.assertFalse(response.path.parent.exists())
+        self.assertEqual(source.read_bytes(), project_media.original_path(self.project, item).read_bytes())
+
     def test_invalid_photo_overlays_cannot_change_project_items(self):
         image, video = project_media.add_items(self.project, [self.source("photo.png"), self.source("clip.mov", "video")])["items"]
         for target, overlay in ((image, {"text": "x" * 97}), (image, {"icon": "unknown"}),
+                                (image, {"text": "Hi", "point": {"x": 1001, "y": 0}}),
                                 (image, {"position": []}), (video, {"text": "Hello"})):
             with self.subTest(target=target["name"], overlay=overlay), self.assertRaises(HTTPException) as error:
                 project_media.update_item(self.project, target["id"], {"overlay": overlay})
             self.assertEqual(error.exception.status_code, 400)
         self.assertEqual(project_media.list_items(self.project), [image, video])
+
+    def test_only_a_project_photo_can_be_the_cover_and_removal_clears_it(self):
+        self.assertIsNone(project_media.get_cover(self.project))
+        photo, clip = project_media.add_items(self.project, [self.source('photo.png'), self.source('clip.mov', 'video')])['items']
+        for item_id in (clip['id'], 'another-project-photo'):
+            with self.subTest(item_id=item_id), self.assertRaises(HTTPException):
+                project_media.set_cover(self.project, item_id)
+        self.assertEqual(project_media.set_cover(self.project, photo['id']), photo['id'])
+        self.assertEqual(project_media.album_contents(self.project), ([photo, clip], photo['id']))
+        project_media.set_cover(self.project, None)
+        self.assertIsNone(project_media.get_cover(self.project))
+        project_media.set_cover(self.project, photo['id'])
+        project_media.remove_item(self.project, photo['id'])
+        self.assertEqual(project_media.album_contents(self.project), ([clip], None))
 
     def test_concurrent_adds_deduplicate_source_copies(self):
         photo = self.source("forest.png")

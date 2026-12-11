@@ -446,17 +446,21 @@ def delete_project_item(request: Request) -> JSONResponse:
     return JSONResponse(project_media.remove_item(requested_project(request), request.path_params["item_id"]))
 
 
-def render_item_draft(project: Path, item_id: str, body: dict) -> Response:
+def render_item_draft(project: Path, item_id: str, body: dict, layers: bool) -> Response:
     item = project_media.get_item(project, item_id)
     settings = project_edits.read_adjustments(body)
     overlay = photo_overlay.read_overlay(body.get("overlay", item["overlay"]), item["kind"])
+    if layers:
+        return JSONResponse(project_media.render_photo_layers(project, item, settings, overlay),
+                            headers={"Cache-Control": "no-store"})
     data, media_type = project_media.render_draft(project, item, settings, overlay)
     return Response(data, media_type=media_type, headers={"Cache-Control": "no-store"})
 
 
 async def preview_project_item_draft(request: Request) -> Response:
     body = await project_edits.read_payload(request)
-    return await run_in_threadpool(render_item_draft, requested_project(request), request.path_params["item_id"], body)
+    layers = request.query_params.get('layers') == '1'
+    return await run_in_threadpool(render_item_draft, requested_project(request), request.path_params["item_id"], body, layers)
 
 
 def get_project_item_file(request: Request) -> FileResponse:
@@ -464,6 +468,8 @@ def get_project_item_file(request: Request) -> FileResponse:
     item = project_media.get_item(project, request.path_params["item_id"])
     variant = request.path_params["variant"]
     headers = {"X-Content-Type-Options": "nosniff"}
+    if variant == 'edited':
+        return project_media.download_edited_photo(project, item)
     if variant == "original":
         path = project_media.original_path(project, item)
         return project_media.MediaFileResponse(path, media_type="application/octet-stream", filename=item["name"], headers=headers)
@@ -478,6 +484,18 @@ def get_project_item_file(request: Request) -> FileResponse:
 
 def view_album(request: Request) -> Response:
     return album_export.album_preview(requested_project(request))
+
+
+def get_album_cover(request: Request) -> JSONResponse:
+    return JSONResponse({'coverItemId': project_media.get_cover(requested_project(request))})
+
+
+async def update_album_cover(request: Request) -> JSONResponse:
+    body = await project_edits.read_payload(request)
+    if 'coverItemId' not in body:
+        raise HTTPException(400, 'Choose an album cover or clear it.')
+    cover = await run_in_threadpool(project_media.set_cover, requested_project(request), body['coverItemId'])
+    return JSONResponse({'coverItemId': cover})
 
 
 def get_album_asset(request: Request) -> Response:
@@ -526,6 +544,8 @@ routes = [
     Route("/api/projects/{project_id}/items/{item_id}/preview", preview_project_item_draft, methods=["POST"]),
     Route("/api/projects/{project_id}/items/{item_id}/{variant}", get_project_item_file),
     Route("/api/projects/{project_id}/album/preview", view_album),
+    Route("/api/projects/{project_id}/album/cover", get_album_cover),
+    Route("/api/projects/{project_id}/album/cover", update_album_cover, methods=['PATCH']),
     Route("/api/projects/{project_id}/album/assets/{asset_id}", get_album_asset),
     Route("/api/projects/{project_id}/album/export", start_album_export, methods=["POST"]),
     Route("/api/projects/{project_id}/album/export/{export_id}", album_export_status),
