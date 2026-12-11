@@ -30,8 +30,9 @@ export async function listCardFiles(cardId: string): Promise<CardFile[]> {
   return readResponse(await fetch(url, { cache: 'no-store' }), 'Could not find files on the SD card.')
 }
 
-export async function importCardFile(cardId: string, file: CardFile): Promise<ImportResponse> {
+export async function importCardFile(cardId: string, file: CardFile, folderId: string | null): Promise<ImportResponse> {
   const query = new URLSearchParams({ path: file.path })
+  if (folderId) query.set('folderId', folderId)
   const response = await fetch(`/api/sd-cards/${encodeURIComponent(cardId)}/import?${query}`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/octet-stream' },

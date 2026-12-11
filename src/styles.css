@@ -295,6 +295,90 @@ button, summary { cursor: pointer; }
 .library-entry:hover { background: var(--raised); }
 .library-entry.is-selected { background: var(--tinted); border-color: #4a3b67; }
 
+.explorer-toolbar {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: 4px;
+  padding: 5px 8px;
+  border-bottom: 1px solid var(--edge);
+}
+
+.folder-path {
+  display: flex;
+  min-width: 0;
+  flex: 1;
+  align-items: center;
+  gap: 2px;
+  overflow-x: auto;
+  scrollbar-width: thin;
+  font-size: 12px;
+}
+
+.folder-path span { display: flex; flex-shrink: 0; align-items: center; color: var(--color-muted); }
+.folder-path button { flex-shrink: 0; max-width: 10em; overflow: hidden; padding: 4px; border-radius: 5px; text-overflow: ellipsis; white-space: nowrap; }
+.folder-path button:focus-visible { outline-offset: -2px; }
+.folder-path button:hover { background: var(--raised); color: var(--ink); }
+.folder-path button[aria-current] { color: var(--ink); font-weight: 670; }
+.explorer-toolbar .icon-button { color: var(--color-accent); }
+.library-list:focus-visible { outline: 2px solid var(--color-accent); outline-offset: -2px; }
+
+.folder-entry {
+  flex: none;
+  min-height: 40px;
+  padding-inline: 10px;
+  font-size: 13px;
+  font-weight: 650;
+}
+
+.folder-entry svg { flex-shrink: 0; color: var(--color-accent); }
+.folder-entry svg:last-child { color: var(--color-muted); }
+
+.folder-menu {
+  position: fixed;
+  z-index: 30;
+  width: 170px;
+  padding: 4px;
+  border: 1px solid var(--edge);
+  border-radius: 8px;
+  background: var(--surface);
+  color: var(--ink);
+  box-shadow: 0 8px 24px #0008;
+}
+
+.folder-menu button {
+  display: flex;
+  width: 100%;
+  min-height: 34px;
+  align-items: center;
+  gap: 8px;
+  padding: 5px 8px;
+  border-radius: 5px;
+  font-size: 13px;
+  text-align: left;
+}
+
+.folder-menu button:is(:hover, :focus) { background: var(--tinted); }
+.folder-menu svg { flex-shrink: 0; color: var(--color-accent); }
+
+.folder-dialog {
+  width: min(360px, calc(100% - 28px));
+  margin: auto;
+  padding: 18px;
+  border: 1px solid var(--edge);
+  border-radius: 12px;
+  background: var(--surface);
+  color: var(--ink);
+  box-shadow: 0 12px 48px #0008;
+}
+
+.folder-dialog::backdrop { background: #0b0a13a8; }
+.folder-dialog form, .folder-dialog label { display: grid; gap: 8px; }
+.folder-dialog h3 { margin-bottom: 6px; font-size: 16px; font-weight: 670; }
+.folder-dialog label, .folder-error { font-size: 13px; }
+.folder-dialog-actions { display: flex; justify-content: flex-end; gap: 8px; margin-top: 8px; }
+.folder-error { color: #ffc2cf; }
+
 .thumbnail {
   display: grid;
   width: 45px;

@@ -10,6 +10,7 @@ export interface MediaItem extends MediaLabels {
   kind: 'image' | 'video'
   size: number
   importedAt: string
+  folderId: string | null
   captureKey: string | null
   previewUrl: string | null
   fallbackUrl?: string
@@ -44,8 +45,9 @@ export async function listMedia(): Promise<MediaItem[]> {
   return response.json()
 }
 
-export async function importMedia(file: File): Promise<ImportResponse> {
+export async function importMedia(file: File, folderId: string | null): Promise<ImportResponse> {
   const query = new URLSearchParams({ name: file.name })
+  if (folderId) query.set('folderId', folderId)
   const response = await fetch(`/api/media?${query}`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/octet-stream' },
@@ -86,15 +88,17 @@ export function mergeMedia(current: MediaItem[], incoming: MediaItem[]) {
 
 export function groupMedia(items: MediaItem[]): LibraryItem[] {
   const byCapture = new Map<string, MediaItem[]>()
+  const keyFor = (item: MediaItem) => `${item.folderId ?? ''}:${item.captureKey}`
   for (const item of items) {
     if (!item.captureKey) continue
-    const matching = byCapture.get(item.captureKey)
+    const key = keyFor(item)
+    const matching = byCapture.get(key)
     if (matching) matching.push(item)
-    else byCapture.set(item.captureKey, [item])
+    else byCapture.set(key, [item])
   }
 
   return items.flatMap<LibraryItem>((item) => {
-    const matches = item.captureKey ? byCapture.get(item.captureKey) : undefined
+    const matches = item.captureKey ? byCapture.get(keyFor(item)) : undefined
     if (matches?.length === 2) {
       const [newer, earlier] = matches
       const [raw, jpeg] = newer.extension === '.arw' ? [newer, earlier] : [earlier, newer]

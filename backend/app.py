@@ -24,7 +24,7 @@ from starlette.responses import FileResponse, JSONResponse, Response
 from starlette.routing import Mount, Route
 from starlette.staticfiles import StaticFiles
 
-from . import album_export, organization, photo_overlay, project_edits, project_media, sd_cards
+from . import album_export, library_folders, organization, photo_overlay, project_edits, project_media, sd_cards
 
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -123,12 +123,13 @@ def capture_key(original: Path, stem: str) -> str | None:
     return hashlib.sha256(identity.encode()).hexdigest()
 
 
-def library_item(item: dict, labels: dict) -> dict:
+def library_item(item: dict, labels: dict, placements: dict) -> dict:
     item_id = item["id"]
     extension = item["extension"]
     return {
         **item,
         **labels.get(item_id, {"albums": [], "tags": []}),
+        "folderId": placements.get(item_id, item.get("folderId")),
         "captureKey": capture_key(LIBRARY / item_id / f"original{extension}", Path(item["name"]).stem)
         if extension in (".arw", ".jpg", ".jpeg") else None,
         "previewUrl": f"/api/media/{item_id}/preview" if extension == ".arw" else item["previewUrl"],
@@ -136,7 +137,7 @@ def library_item(item: dict, labels: dict) -> dict:
     }
 
 
-def save_import(staged: Path, item_id: str, name: str, extension: str, size: int) -> dict:
+def save_import(staged: Path, item_id: str, name: str, extension: str, size: int, folder_id: str | None) -> dict:
     destination = LIBRARY / item_id
     if destination.exists():
         return {"item": read_item(destination), "duplicate": True}
@@ -167,6 +168,7 @@ def save_import(staged: Path, item_id: str, name: str, extension: str, size: int
         "kind": kind,
         "size": size,
         "importedAt": datetime.now(timezone.utc).isoformat(),
+        "folderId": folder_id,
         "previewUrl": f"/api/media/{item_id}/preview" if preview.is_file() else None,
         "thumbnailUrl": f"/api/media/{item_id}/thumbnail" if thumbnail.is_file() else None,
     }
@@ -182,9 +184,42 @@ def save_import(staged: Path, item_id: str, name: str, extension: str, size: int
 
 def list_media(_request: Request) -> JSONResponse:
     labels = organization.media_labels(LIBRARY)
-    items = [library_item(read_item(path.parent), labels) for path in LIBRARY.glob("*/item.json")]
+    placements = library_folders.placements(LIBRARY)
+    items = [library_item(read_item(path.parent), labels, placements) for path in LIBRARY.glob("*/item.json")]
     items.sort(key=lambda item: item["importedAt"], reverse=True)
     return JSONResponse(items)
+
+
+def list_library_folders(_request: Request) -> JSONResponse:
+    return JSONResponse(library_folders.list_folders(LIBRARY))
+
+
+def create_folder(body: dict) -> dict:
+    parent = library_folders.require_folder(LIBRARY, body.get("parentId"))
+    return library_folders.create_folder(LIBRARY, parent, body.get("name"))
+
+
+async def create_library_folder(request: Request) -> JSONResponse:
+    folder = await run_in_threadpool(create_folder, await library_folders.read_payload(request))
+    return JSONResponse(folder, status_code=201)
+
+
+def move_to_folder(body: dict) -> None:
+    item_ids = body.get("itemIds")
+    if not isinstance(item_ids, list) or not item_ids or not all(isinstance(item_id, str) for item_id in item_ids):
+        raise HTTPException(400, "Select at least one file.")
+    if "folderId" not in body:
+        raise HTTPException(400, "Choose a library folder.")
+    folder_id = library_folders.require_folder(LIBRARY, body["folderId"])
+    item_ids = list(dict.fromkeys(item_ids))
+    for item_id in item_ids:
+        media_directory(item_id)
+    library_folders.move_media(LIBRARY, item_ids, folder_id)
+
+
+async def move_library_media(request: Request) -> Response:
+    await run_in_threadpool(move_to_folder, await library_folders.read_payload(request))
+    return Response(status_code=204)
 
 
 @contextmanager
@@ -197,12 +232,13 @@ def import_staging():
         yield staged
 
 
-def import_result(staged: Path, digest: str, name: str, extension: str, size: int) -> JSONResponse:
+def import_result(staged: Path, digest: str, name: str, extension: str, size: int, folder_id: str | None) -> JSONResponse:
     if size == 0:
         raise HTTPException(400, "This file is empty.")
-    item = save_import(staged, digest, name, extension, size)
+    item = save_import(staged, digest, name, extension, size, folder_id)
     labels = organization.media_labels(LIBRARY, digest) if item["duplicate"] else {}
-    item["item"] = library_item(item["item"], labels)
+    placements = library_folders.placements(LIBRARY, item_id=digest) if item["duplicate"] else {}
+    item["item"] = library_item(item["item"], labels, placements)
     return JSONResponse(item, status_code=200 if item["duplicate"] else 201)
 
 
@@ -215,6 +251,7 @@ async def import_media(request: Request) -> JSONResponse:
     if extension not in IMAGES and extension not in VIDEOS:
         raise HTTPException(415, "This file format is not supported.")
 
+    folder_id = await run_in_threadpool(library_folders.require_folder, LIBRARY, request.query_params.get("folderId"))
     with import_staging() as staged:
         total = 0
         digest = hashlib.sha256()
@@ -224,7 +261,7 @@ async def import_media(request: Request) -> JSONResponse:
                 digest.update(chunk)
                 total += len(chunk)
 
-        return await run_in_threadpool(import_result, staged, digest.hexdigest(), name, extension, total)
+        return await run_in_threadpool(import_result, staged, digest.hexdigest(), name, extension, total, folder_id)
 
 
 def list_sd_cards(_request: Request) -> JSONResponse:
@@ -265,6 +302,7 @@ def import_sd_media(request: Request) -> JSONResponse:
     if extension not in IMAGES and extension not in VIDEOS:
         raise HTTPException(415, "This file format is not supported.")
 
+    folder_id = library_folders.require_folder(LIBRARY, request.query_params.get("folderId"))
     with import_staging() as staged:
         original = staged / f"original{extension}"
         digest = hashlib.sha256()
@@ -279,7 +317,7 @@ def import_sd_media(request: Request) -> JSONResponse:
             LOG.warning("Could not copy an SD card file.", exc_info=True)
             raise HTTPException(409, "Could not copy this file. Check the card connection and available disk space.") from error
 
-        return import_result(staged, digest.hexdigest(), source.name, extension, total)
+        return import_result(staged, digest.hexdigest(), source.name, extension, total, folder_id)
 
 
 def media_directory(item_id: str) -> Path:
@@ -528,6 +566,9 @@ async def http_error(_request: Request, error: HTTPException) -> JSONResponse:
 routes = [
     Route("/api/media", list_media),
     Route("/api/media", import_media, methods=["POST"]),
+    Route("/api/media/folders", list_library_folders),
+    Route("/api/media/folders", create_library_folder, methods=["POST"]),
+    Route("/api/media/folder", move_library_media, methods=["PATCH"]),
     Route("/api/media/labels", change_media_labels, methods=["PATCH"]),
     Route("/api/media/{item_id}/{variant}", get_media),
     Route("/api/projects", list_projects),

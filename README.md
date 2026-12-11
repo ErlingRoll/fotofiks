@@ -42,6 +42,7 @@ Open [Fotofix](http://127.0.0.1:8000).
 
 ## Organize the library
 
+- Right-click in the Library file list and choose **New folder** to create a folder in Fotofix. Open folders to browse their contents, and use the path above the list to go back. Imports go into the open folder. To relocate an existing file, right-click it and choose **Move to folder**.
 - Open a photo or video and enter a tag or album name below the preview. Type a new name or pick an existing one. A file can belong to several albums and have several tags.
 - Use **Select** to add or remove tags and albums across multiple files. Search by filename and use the album and tag filters to narrow the library.
 - Fotofix saves album membership and tags in `organization.sqlite3` alongside the imported originals. Albums appear in the filter while they contain files.

@@ -11,6 +11,8 @@ import { useCallback, useEffect, useMemo, useRef, useState, type DragEvent, type
 import { toast } from 'react-toastify'
 import AlbumControls from './AlbumControls'
 import { ProjectItemEditor } from './ImageEditor'
+import LibraryExplorer from './LibraryExplorer'
+import { listFolders, moveFiles, type LibraryFolder } from './libraryFolders'
 import {
   filterLibrary, initialFilters, libraryLabels, LibraryFilterControls, MediaOrganization, type LibraryFilters,
 } from './MediaOrganization'
@@ -190,6 +192,8 @@ function ImportNotice({ progress, result, onDismiss }: {
 
 export default function App() {
   const [files, setFiles] = useState<MediaItem[]>([])
+  const [folders, setFolders] = useState<LibraryFolder[]>([])
+  const [folderId, setFolderId] = useState<string | null>(null)
   const [rawPreferences, setRawPreferences] = useState(readRawPreferences)
   const [selectedId, setSelectedId] = useState<string | null>(null)
   const [view, setView] = useState<'library' | 'project'>(() => readActiveProject() ? 'project' : 'library')
@@ -226,13 +230,15 @@ export default function App() {
   const activeProjectId = useRef<string | null>(null)
   const items = useMemo(() => groupMedia(files), [files])
   const labels = useMemo(() => libraryLabels(items), [items])
-  const visibleItems = useMemo(() => filterLibrary(items, filters), [items, filters])
+  const folderItems = useMemo(() => items.filter((item) => item.versions[0].folderId === folderId), [items, folderId])
+  const visibleItems = useMemo(() => filterLibrary(folderItems, filters), [folderItems, filters])
+  const hasSubfolders = folders.some((folder) => folder.parentId === folderId)
   const selected = visibleItems.find((item) => item.versions.some((version) => version.id === selectedId))
     ?? visibleItems[0]
   const preview = selected && displayedVersion(selected, rawPreferences)
   const pairedRaw = selected?.versions[1]
-  const editItems = bulkMode ? visibleItems.filter((item) => checkedIds.has(item.id)) : selected ? [selected] : []
-  const allVisibleChecked = visibleItems.length > 0 && editItems.length === visibleItems.length
+  const editItems = bulkMode ? items.filter((item) => checkedIds.has(item.id)) : selected ? [selected] : []
+  const allVisibleChecked = visibleItems.length > 0 && visibleItems.every((item) => checkedIds.has(item.id))
   const currentItem = projectItems?.find((item) => item.id === selectedProjectId) ?? projectItems?.[0]
   const currentIndex = currentItem && projectItems ? projectItems.indexOf(currentItem) : -1
   const photoEditorOpen = editorItem?.kind === 'image'
@@ -248,9 +254,12 @@ export default function App() {
 
   useEffect(() => {
     let active = true
-    listMedia()
-      .then((media) => {
-        if (active) setFiles((current) => mergeMedia(current, media))
+    Promise.all([listMedia(), listFolders()])
+      .then(([media, loadedFolders]) => {
+        if (active) {
+          setFiles((current) => mergeMedia(media, current))
+          setFolders(loadedFolders)
+        }
       })
       .catch(() => {
         if (active) setFailedToLoad(true)
@@ -298,7 +307,8 @@ export default function App() {
   function viewOriginal(sourceId: string) {
     const item = items.find(({ versions }) => versions.some(({ id }) => id === sourceId))
     if (item) {
-      if (!visibleItems.includes(item)) updateFilters(initialFilters)
+      setFolderId(item.versions[0].folderId)
+      if (!filterLibrary([item], filters).length) updateFilters(initialFilters)
       setSelectedId(sourceId)
       const raw = item.versions[1]
       if (raw) chooseVersion(raw.id, raw.id === sourceId)
@@ -311,6 +321,26 @@ export default function App() {
   function closeEditor() {
     restoreEditFocus.current = true
     setEditorItem(null)
+  }
+
+  function navigateFolder(id: string | null) {
+    if (id === folderId) return
+    setFolderId(id)
+    setSelectedId(null)
+  }
+
+  async function moveLibraryItem(itemId: string, destination: string | null) {
+    const item = items.find(({ id }) => id === itemId)
+    if (!item) throw new Error('This file is no longer available.')
+    const ids = new Set(item.versions.map(({ id }) => id))
+    await moveFiles([...ids], destination)
+    setFiles((current) => current.map((file) => ids.has(file.id) ? { ...file, folderId: destination } : file))
+    setCheckedIds((current) => {
+      const next = new Set(current)
+      next.delete(itemId)
+      return next
+    })
+    toast.success(item.versions.length > 1 ? 'JPEG and RAW moved.' : 'File moved.')
   }
 
   function showSavedItem(item: ProjectItem) {
@@ -485,14 +515,14 @@ export default function App() {
     const supported = files.filter(isMediaFile)
     void importSources(async () => supported.map((file) => ({
       name: file.name,
-      copy: () => importMedia(file),
+      copy: () => importMedia(file, folderId),
     })), files.length - supported.length)
   }
 
   function importSdCard(card: SdCard) {
     void importSources(async () => (await listCardFiles(card.id)).map((file) => ({
       name: file.name,
-      copy: () => importCardFile(card.id, file),
+      copy: () => importCardFile(card.id, file, folderId),
     })), 0, 'Reading SD card…')
   }
 
@@ -610,10 +640,10 @@ export default function App() {
       <aside className="sidebar" aria-labelledby="library-title" hidden={view !== 'library'}>
         <div className="sidebar-head">
           <h2 id="library-title">Media library</h2>
-          <span className="item-count" aria-label={`${visibleItems.length} of ${items.length} items`}>
-            {visibleItems.length === items.length ? items.length : `${visibleItems.length} / ${items.length}`}
+          <span className="item-count" aria-label={`${visibleItems.length} of ${folderItems.length} files`}>
+            {visibleItems.length === folderItems.length ? folderItems.length : `${visibleItems.length} / ${folderItems.length}`}
           </span>
-          {items.length > 0 && (
+          {(folderItems.length > 0 || bulkMode) && (
             <button type="button" className="library-action ml-auto" aria-pressed={bulkMode} onClick={() => {
               setBulkMode(!bulkMode)
               setCheckedIds(new Set())
@@ -626,13 +656,23 @@ export default function App() {
         {items.length > 0 && <LibraryFilterControls filters={filters} labels={labels} onChange={updateFilters} />}
         {bulkMode && visibleItems.length > 0 && (
           <button type="button" className="library-action select-visible" onClick={() => {
-            setCheckedIds(new Set(allVisibleChecked ? [] : visibleItems.map((item) => item.id)))
+            setCheckedIds((current) => {
+              const next = new Set(current)
+              for (const { id } of visibleItems) {
+                if (allVisibleChecked) next.delete(id)
+                else next.add(id)
+              }
+              return next
+            })
           }}>
-            {allVisibleChecked ? 'Clear selection' : 'Select all visible'}
+            {allVisibleChecked ? 'Clear visible selection' : 'Select all visible'}
           </button>
         )}
-        <div className="library-list">
-          {loading && items.length === 0 && <p className="sidebar-message" role="status">Loading…</p>}
+        {view === 'library' && <LibraryExplorer folders={folders} folderId={folderId} ready={!loading && !failedToLoad}
+          onNavigate={navigateFolder} onMove={moveLibraryItem} onCreated={(folder) => {
+            setFolders((current) => [...current, folder].sort((a, b) => a.name.localeCompare(b.name)))
+          }}>
+          {loading && folderItems.length === 0 && <p className="sidebar-message" role="status">Loading…</p>}
           {failedToLoad && (
             <div className="sidebar-message" role="alert">
               <p>Couldn’t load the library.</p>
@@ -643,10 +683,10 @@ export default function App() {
               }}>Try again</button>
             </div>
           )}
-          {!loading && !failedToLoad && items.length === 0 && (
-            <p className="sidebar-message">Imported files appear here.</p>
+          {!loading && !failedToLoad && folderItems.length === 0 && !hasSubfolders && (
+            <p className="sidebar-message">This folder is empty.</p>
           )}
-          {items.length > 0 && visibleItems.length === 0 && (
+          {folderItems.length > 0 && visibleItems.length === 0 && (
             <div className="sidebar-message">
               <p>No files match these filters.</p>
               <button className="mt-2 text-accent hover:underline" type="button"
@@ -656,7 +696,7 @@ export default function App() {
           {visibleItems.map((item) => {
             const version = displayedVersion(item, rawPreferences)
             return (
-              <div key={item.id} className="library-row">
+              <div key={item.id} className="library-row" data-library-item={item.id}>
                 {bulkMode && (
                   <input className="library-checkbox" type="checkbox" checked={checkedIds.has(item.id)}
                     aria-label={`Select ${version.name}`} onChange={(event) => toggleChecked(item.id, event.currentTarget.checked)} />
@@ -666,8 +706,8 @@ export default function App() {
               </div>
             )
           })}
-        </div>
-        {bulkMode && project && visibleItems.length > 0 && (
+        </LibraryExplorer>}
+        {bulkMode && project && (visibleItems.length > 0 || editItems.length > 0) && (
           <div className="library-submit">{addToProjectButton}</div>
         )}
         <ImportNotice progress={progress} result={result} onDismiss={() => setResult(null)} />
@@ -734,8 +774,10 @@ export default function App() {
         </div>
         <div className="preview-stage">
           {view === 'library' && (preview ? <MediaPreview key={preview.id} item={preview} />
-            : items.length > 0 ? <StudioEmpty title="No matching files" />
-            : <StudioEmpty title="Bring your photos and videos in" description="Drop files here or choose them from your device.">
+            : folderItems.length > 0 ? <StudioEmpty title="No matching files" />
+            : hasSubfolders ? <StudioEmpty title="Open a folder to browse files" icon={FolderOpen} />
+            : <StudioEmpty title={folderId === null ? 'Bring your photos and videos in' : 'This folder is empty'}
+              description="Drop files here or choose them from your device.">
               <button className="button button-primary" type="button" disabled={Boolean(progress)}
                 onClick={() => fileInput.current?.click()}><Plus size={17} aria-hidden="true" /> Import files</button>
             </StudioEmpty>)}
