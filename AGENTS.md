@@ -1,22 +1,34 @@
 # Fotofiks agent guidelines
 
-## Check for concurrent work
+## Keep agent work in separate worktrees
 
-- Assume other agents or the user may be working in the repository. Check the current branch and working tree with `git status --short --branch` before starting.
-- If the current working tree is in use or contains changes you did not make, use a separate Git worktree for your task. Preserve other people's files, staged changes, and branches.
+- Treat the primary checkout and any checkout used by the user or another agent as their workspace. Do not switch branches, pull, merge, or edit files there as part of agent work, even if that checkout is clean.
+- Before editing, run `git status --short --branch` and `git worktree list` to identify the current checkouts. Fetch `origin` and create a separate worktree on your own task-specific branch from `origin/main`. Use `git worktree add -b codex/<task> <worktree-path> origin/main`. Verify the branch from inside that worktree and use that checkout for edits, builds, and merges.
+- Before resuming work on an existing feature branch, merge the latest main into your own worktree with `git pull --no-rebase origin main`. If main cannot be fetched or merged, report the blocker before starting feature work.
 
-## Start each task from current `main`
+## Coordinate overlapping work
 
-- Always do feature work on your own uniquely named feature branch. Fetch `origin` and create a new branch from `origin/main` before editing. Use a task-specific name such as `feature/raw-preview`.
-- Before starting more work on an existing feature branch, pull and merge the latest `main` into that branch with `git pull --no-rebase origin main`. Resolve merge conflicts before continuing, and coordinate with the owner if a resolution would affect their in-progress work.
-- If `main` cannot be fetched or merged, report the blocker before starting feature work.
+- Check the other worktrees and active coordination notes for overlapping files or behaviors before editing. Contact the agent doing the overlapping work and agree who owns each affected section before either agent edits the same code.
+- Use an agent message when available. Across chats, post a short per-branch note in the shared `agent-coordination/` directory under the path printed by `git rev-parse --path-format=absolute --git-common-dir`. Include your branch, contact, scope, affected files, and status. Read and update the notes when scope changes, when there is a conflict, and when work is complete.
+- Coordinate with the other owner before resolving a merge conflict that affects their work. Share the conflicting section and both intended behaviors. Continue after agreeing on the resolution, or ask the user if the other intent cannot be established. Preserve unrelated files, staged changes, and branches.
+
+## Isolate development servers
+
+- Use your own worktree and free loopback ports for builds and browser testing. Check the ports first. If a port is occupied, choose another port for your task and point your test frontend at that backend.
+- Record the process or command session you start. Verify ownership before stopping or restarting a server. Limit cleanup to processes started by your task, unless the user explicitly asks you to manage another server.
+
+## Inspect UI changes before any push
+
+- Open the running app from your task worktree and reproduce the affected screen or interaction. For layout fixes, capture the before state and the fixed state with matching data and viewport. Inspect the result at desktop width and at the affected narrower width when the layout is responsive.
+- Exercise the changed controls and record screenshots of the relevant states, viewport sizes, and interactions checked. Keep screenshot evidence outside the tracked source tree unless the task calls for tracked fixtures. Share the evidence with the reviewer and include it in the handoff.
+- Complete visual verification before pushing any UI change, including to a feature branch. A successful build and automated tests are additional checks. If the visual check is blocked, hold the push and report the blocker.
 
 ## Review and ship features
 
-- Have a subagent review every feature diff against the requirements and check the validation results before publishing it to `main`. If you cannot start a subagent, tell the user and hand off the branch, diff, and check results so a human can review the code manually or another worker can take over and arrange the review.
+- Have a subagent review every feature diff against the requirements and check the validation results before publishing it to `main`. For a UI change, have them inspect the visual evidence too. If you cannot start a subagent, tell the user and hand off the branch, diff, and check results so a human can review the code manually or another worker can take over and arrange the review.
 - Fix the issues the reviewer finds, rerun the relevant checks, and send the updated diff back for review. Repeat until the checks pass and the reviewer explicitly approves the final code.
-- Once the final code is approved, always merge the feature branch into `main` and push it to `origin/main`. If branch protection requires a pull request, use the required merge process to land the feature on `main`.
-- If it becomes clear that further fixes cannot meet the acceptance criteria, stop. Tell the user what failed, what you tried, and why the feature cannot pass review. Keep unapproved code off `main`.
+- Once the final code is approved, land the feature on `origin/main` from your own worktree. Use a fast-forward push from the reviewed branch when it contains the current remote main. If branch protection requires a pull request, use the required merge process. Leave the user's checkout on their branch.
+- If further fixes cannot meet the acceptance criteria, stop. Tell the user what failed, what you tried, and why the feature cannot pass review. Keep unapproved code off `main`.
 
 ## Hand off your changes
 
