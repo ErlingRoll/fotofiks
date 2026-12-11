@@ -221,6 +221,7 @@
 .ff-editor-tabs button {
   color: #c4bed3;
   font-weight: 600;
+  white-space: nowrap;
 }
 
 .ff-editor-tabs button:hover,
@@ -230,11 +231,60 @@
 
 .ff-editor-tabs button[aria-pressed='true'],
 .ff-editor-style-options button[aria-pressed='true'],
+.ff-editor-stickers button[aria-pressed='true'],
 .ff-editor-transforms button[aria-pressed='true'] {
   border-color: #655681;
   background: #342b48;
   color: #eadfff;
 }
+
+.ff-editor-stickers {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 5px;
+}
+
+.ff-editor-stickers button {
+  display: grid;
+  min-height: 51px;
+  place-content: center;
+  justify-items: center;
+  gap: 3px;
+  padding: 4px 2px;
+  border: 1px solid #393449;
+  border-radius: 7px;
+  color: #e1d7ee;
+  font-size: 10px;
+}
+
+.ff-editor-stickers button:hover { background: #2d273d; }
+
+.ff-editor-flag {
+  width: 20px;
+  height: 15px;
+  border-radius: 2px;
+  background:
+    linear-gradient(90deg, transparent 29%, var(--flag-inset) 29% 40%, transparent 40%),
+    linear-gradient(0deg, transparent 44%, var(--flag-inset) 44% 56%, transparent 56%),
+    linear-gradient(90deg, transparent 26%, var(--flag-cross) 26% 43%, transparent 43%),
+    linear-gradient(0deg, transparent 38%, var(--flag-cross) 38% 62%, transparent 62%),
+    var(--flag-field);
+}
+
+.ff-editor-flag--norway { --flag-field: #ba0c2f; --flag-cross: #fff; --flag-inset: #00205b; }
+.ff-editor-flag--denmark { --flag-field: #c8102e; --flag-cross: #fff; --flag-inset: transparent; }
+.ff-editor-flag--sweden { --flag-field: #006aa7; --flag-cross: #fecc00; --flag-inset: transparent; }
+
+.ff-editor-overlay-fields {
+  display: grid;
+  grid-template-columns: minmax(0, 1.25fr) minmax(0, 1fr);
+  gap: 10px;
+}
+
+.ff-editor-badge-swatch { width: 10px; height: 10px; border-radius: 3px; border: 1px solid #fff2; }
+.ff-editor-badge-swatch--rose { background: #ffe1ed; }
+.ff-editor-badge-swatch--paper { background: #fff4df; }
+.ff-editor-badge-swatch--dusk { background: #242039; }
 
 .ff-editor-modes {
   align-self: center;

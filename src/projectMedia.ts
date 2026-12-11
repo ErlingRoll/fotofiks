@@ -1,6 +1,14 @@
 import { readResponse } from './media'
 import type { ImageAdjustments } from './projects'
 
+export interface PhotoOverlay {
+  text: string
+  icon: 'none' | 'flower' | 'heart' | 'sparkles' | 'mountain' | 'norway' | 'denmark' | 'sweden'
+  position: `${'top' | 'bottom'}-${'left' | 'center' | 'right'}`
+  size: 'small' | 'medium' | 'large'
+  appearance: 'rose' | 'paper' | 'dusk'
+}
+
 export interface ProjectItem {
   id: string
   projectId: string
@@ -13,6 +21,7 @@ export interface ProjectItem {
   caption: string
   style: 'classic' | 'playful' | 'artsy'
   adjustments: ImageAdjustments
+  overlay: PhotoOverlay | null
   previewUrl: string
   thumbnailUrl?: string | null
   originalUrl: string
@@ -46,14 +55,14 @@ export async function removeProjectItem(projectId: string, itemId: string): Prom
 }
 
 export async function updateProjectItem(projectId: string, itemId: string,
-  patch: Partial<Pick<ProjectItem, 'title' | 'caption' | 'style' | 'adjustments'>>): Promise<ProjectItem> {
+  patch: Partial<Pick<ProjectItem, 'title' | 'caption' | 'style' | 'adjustments' | 'overlay'>>): Promise<ProjectItem> {
   const response = await fetch(`${itemsUrl(projectId)}/${itemId}`, request('PATCH', patch))
   return readResponse(response, 'Could not save the changes.')
 }
 
 export async function previewProjectItem(projectId: string, itemId: string, adjustments: ImageAdjustments,
-  signal: AbortSignal): Promise<Blob> {
-  const response = await fetch(`${itemsUrl(projectId)}/${itemId}/preview`, request('POST', { adjustments }, signal))
+  overlay: PhotoOverlay | null, signal: AbortSignal): Promise<Blob> {
+  const response = await fetch(`${itemsUrl(projectId)}/${itemId}/preview`, request('POST', { adjustments, overlay }, signal))
   if (!response.ok) await readResponse(response, 'Could not render the preview.')
   return response.blob()
 }

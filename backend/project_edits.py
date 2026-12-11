@@ -12,6 +12,8 @@ from PIL import Image, ImageCms, ImageEnhance, ImageOps
 from starlette.exceptions import HTTPException
 from starlette.requests import Request
 
+from . import photo_overlay
+
 
 CROP_RATIOS = {"original": None, "square": (1, 1), "landscape": (3, 2), "portrait": (4, 5)}
 ROTATIONS = {90: Image.Transpose.ROTATE_270, 180: Image.Transpose.ROTATE_180, 270: Image.Transpose.ROTATE_90}
@@ -146,7 +148,7 @@ def apply_warmth(image: Image.Image, warmth: int) -> Image.Image:
     return image.point([max(0, min(255, value + offset)) for offset in offsets for value in range(256)])
 
 
-def render(source: Path, settings: dict, preview: bool = False) -> Image.Image:
+def render(source: Path, settings: dict, preview: bool = False, *, overlay: dict | None = None) -> Image.Image:
     try:
         image = load_image(source)
     except (ImportError, OSError, ValueError, SyntaxError, Image.DecompressionBombError) as error:
@@ -171,6 +173,8 @@ def render(source: Path, settings: dict, preview: bool = False) -> Image.Image:
             image = enhance(image).enhance(1 + settings[key] / 100)
     if warmth := settings.get("warmth", 0):
         image = apply_warmth(image, warmth)
+    if overlay:
+        photo_overlay.apply(image, overlay)
     image.info.clear()
     return image
 

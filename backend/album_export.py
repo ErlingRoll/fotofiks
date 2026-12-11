@@ -43,7 +43,11 @@ def caption(item: dict) -> str:
 
 def figure(item: dict, source: str, poster: str | None = None) -> str:
     url = escape(source, quote=True)
-    label = escape(item["title"] or item["name"], quote=True)
+    label = item["title"] or item["name"]
+    overlay_text = (item.get("overlay") or {}).get("text")
+    if overlay_text and overlay_text != label:
+        label = f"{label} — {overlay_text}"
+    label = escape(label, quote=True)
     if item["kind"] == "video":
         poster_attribute = f' poster="{escape(poster, quote=True)}"' if poster else ""
         media = (
@@ -160,7 +164,7 @@ def archive_media(archive: ZipFile, folder: Path, item: dict, source: Path, inde
         poster_url = f"{basename}-poster.jpg"
         archive.writestr(poster_url, video_render.poster(target))
     else:
-        with project_edits.render(source, item["adjustments"], preview=preview) as image:
+        with project_edits.render(source, item["adjustments"], preview=preview, overlay=item.get("overlay")) as image:
             alpha = image.mode == "RGBA"
             extension = "png" if alpha else "jpg"
             url = f"{basename}.{extension}"

@@ -19,7 +19,7 @@ from weakref import WeakValueDictionary
 from starlette.exceptions import HTTPException
 from starlette.responses import FileResponse
 
-from . import project_edits, video_render
+from . import photo_overlay, project_edits, video_render
 
 
 LOG = logging.getLogger(__name__)
@@ -62,17 +62,20 @@ def load_item(database: sqlite3.Connection, item_id: str) -> dict:
     return json.loads(entry[0])
 
 
-def edit_fingerprint(settings: dict) -> str:
-    values = {key: value for key, value in settings.items() if key != "preset"}
+def item_revision(item: dict) -> str:
+    values = {key: value for key, value in item["adjustments"].items() if key != "preset"}
+    if overlay := item.get("overlay"):
+        values["overlay"] = overlay
     encoded = json.dumps(values, sort_keys=True, separators=(",", ":")).encode()
     return hashlib.sha256(encoded).hexdigest()[:24]
 
 
 def display_item(item: dict) -> dict:
     base = f'/api/projects/{item["projectId"]}/items/{item["id"]}'
-    revision = edit_fingerprint(item["adjustments"])
+    revision = item_revision(item)
     return {
         **item,
+        "overlay": item.get("overlay"),
         "previewUrl": f"{base}/preview?v={revision}",
         "thumbnailUrl": f"{base}/thumbnail?v={revision}",
         "originalUrl": f"{base}/original",
@@ -177,10 +180,12 @@ def update_item(project: Path, item_id: str, body: dict) -> dict:
         changes["style"] = style
     if "adjustments" in body:
         changes["adjustments"] = project_edits.read_adjustments(body)
-    if not changes:
+    if not changes and "overlay" not in body:
         raise HTTPException(400, "Choose something to update.")
     with transaction(project) as database:
         item = load_item(database, item_id)
+        if "overlay" in body:
+            changes["overlay"] = photo_overlay.read_overlay(body["overlay"], item["kind"])
         item.update(changes)
         database.execute("UPDATE items SET record = ? WHERE id = ?", (json.dumps(item, ensure_ascii=False), item_id))
     return display_item(item)
@@ -244,13 +249,13 @@ def pin_source(project: Path, item: dict, temporary: Path) -> Path:
     return pinned
 
 
-def render_draft(project: Path, item: dict, settings: dict) -> tuple[bytes, str]:
+def render_draft(project: Path, item: dict, settings: dict, overlay: dict | None) -> tuple[bytes, str]:
     with TemporaryDirectory(dir=project) as temporary:
         source = pin_source(project, item, Path(temporary))
         if item["kind"] == "video":
             return video_render.poster(source, settings), "image/jpeg"
         output = BytesIO()
-        with project_edits.render(source, settings, preview=True) as image:
+        with project_edits.render(source, settings, preview=True, overlay=overlay) as image:
             image.save(output, "PNG", compress_level=1)
         return output.getvalue(), "image/png"
 
@@ -315,13 +320,14 @@ def prune_previews(path: Path, kind: str) -> None:
             cleanup_when_idle(expired)
 
 
-def write_preview(source: Path, staged: Path, settings: dict, thumbnail: bool) -> None:
+def write_preview(source: Path, staged: Path, item: dict, thumbnail: bool) -> None:
+    settings = item["adjustments"]
     if staged.suffix == ".jpg":
         staged.write_bytes(video_render.poster(source, settings))
     elif staged.suffix == ".mp4":
         video_render.encode(source, staged, settings, preview=True)
     else:
-        with project_edits.render(source, settings, preview=True) as image:
+        with project_edits.render(source, settings, preview=True, overlay=item.get("overlay")) as image:
             if thumbnail:
                 image.thumbnail((280, 280))
             image.save(staged, "PNG", compress_level=1)
@@ -339,8 +345,8 @@ def preview_response(
     with preview_lock(directory / kind):
         while True:
             with transaction(project) as database:
-                settings = load_item(database, item["id"])["adjustments"]
-                revision = edit_fingerprint(settings)
+                state = load_item(database, item["id"])
+                revision = item_revision(state)
                 path = directory / f"{kind}-{revision}{extension}"
                 if requested_revision is not None and requested_revision != revision:
                     if re.fullmatch(r"[0-9a-f]{24}", requested_revision):
@@ -353,10 +359,10 @@ def preview_response(
             with TemporaryDirectory(dir=project) as temporary:
                 source = pin_source(project, item, Path(temporary))
                 staged = Path(temporary) / path.name
-                write_preview(source, staged, settings, thumbnail)
+                write_preview(source, staged, state, thumbnail)
                 with transaction(project) as database:
-                    current = load_item(database, item["id"])["adjustments"]
-                    if edit_fingerprint(current) != revision:
+                    current = load_item(database, item["id"])
+                    if item_revision(current) != revision:
                         continue
                     staged.replace(path)
                     prune_previews(path, kind)

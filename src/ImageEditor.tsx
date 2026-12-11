@@ -1,10 +1,11 @@
 import { useEffect, useId, useRef, useState, type FormEvent } from 'react'
 import {
   LuFlipHorizontal2 as FlipHorizontal, LuRotateCcw as RotateLeft, LuRotateCw as RotateRight,
-  LuSlidersHorizontal as Sliders, LuType as Type, LuX as Close,
+  LuSlidersHorizontal as Sliders, LuSticker as Sticker, LuType as Type, LuX as Close,
 } from 'react-icons/lu'
-import { previewProjectItem, updateProjectItem, type ProjectItem } from './projectMedia'
+import { previewProjectItem, updateProjectItem, type PhotoOverlay, type ProjectItem } from './projectMedia'
 import type { ImageAdjustments, Project } from './projects'
+import PhotoOverlayControls, { emptyPhotoOverlay } from './PhotoOverlayControls'
 import './editor.css'
 
 const defaults: ImageAdjustments = {
@@ -44,18 +45,21 @@ export function ProjectItemEditor({ project, item, onClose, onSaved }: {
   const savingRef = useRef(false)
   const [adjustments, setAdjustments] = useState(() => ({ ...defaults, ...item.adjustments }))
   const [text, setText] = useState<AlbumText>({ title: item.title, caption: item.caption, style: item.style })
-  const [panel, setPanel] = useState<'adjust' | 'text'>('adjust')
+  const [overlay, setOverlay] = useState(item.overlay ?? emptyPhotoOverlay)
+  const [panel, setPanel] = useState<'adjust' | 'text' | 'overlay'>('adjust')
   const [playingSaved, setPlayingSaved] = useState(video)
   const [playbackFailed, setPlaybackFailed] = useState(false)
-  const [preview, setPreview] = useState<{ url: string; adjustments: ImageAdjustments } | null>(null)
+  const [preview, setPreview] = useState<{ url: string; adjustments: ImageAdjustments; overlay: PhotoOverlay | null } | null>(null)
   const [attempt, setAttempt] = useState(0)
   const [previewError, setPreviewError] = useState('')
   const [saveError, setSaveError] = useState('')
   const [saving, setSaving] = useState(false)
   const looksChanged = sliders.some(([key]) => adjustments[key] !== (item.adjustments?.[key] ?? defaults[key]))
   const needsPreview = !video || !playingSaved || looksChanged
-  const waitingOnPreview = needsPreview && preview?.adjustments !== adjustments && !previewError
-  const readyToSave = (video && !looksChanged) || (preview?.adjustments === adjustments && !previewError)
+  const visibleOverlay = !video && (overlay.text.trim() || overlay.icon !== 'none') ? overlay : null
+  const previewMatchesDraft = preview?.adjustments === adjustments && preview.overlay === visibleOverlay
+  const waitingOnPreview = needsPreview && !previewMatchesDraft && !previewError
+  const readyToSave = (video && !looksChanged) || (previewMatchesDraft && !previewError)
 
   useEffect(() => {
     const element = dialog.current
@@ -69,8 +73,8 @@ export function ProjectItemEditor({ project, item, onClose, onSaved }: {
     setPreviewError('')
     const timeout = window.setTimeout(async () => {
       try {
-        const blob = await previewProjectItem(project.id, item.id, adjustments, controller.signal)
-        if (!controller.signal.aborted) setPreview({ url: URL.createObjectURL(blob), adjustments })
+        const blob = await previewProjectItem(project.id, item.id, adjustments, visibleOverlay, controller.signal)
+        if (!controller.signal.aborted) setPreview({ url: URL.createObjectURL(blob), adjustments, overlay: visibleOverlay })
       } catch (error) {
         if (!controller.signal.aborted) {
           setPreviewError(error instanceof Error ? error.message : 'Could not update the preview.')
@@ -81,7 +85,7 @@ export function ProjectItemEditor({ project, item, onClose, onSaved }: {
       window.clearTimeout(timeout)
       controller.abort()
     }
-  }, [adjustments, attempt, item.id, needsPreview, project.id, video])
+  }, [adjustments, attempt, item.id, needsPreview, project.id, video, visibleOverlay])
 
   const previewUrl = preview?.url
   useEffect(() => {
@@ -112,7 +116,9 @@ export function ProjectItemEditor({ project, item, onClose, onSaved }: {
     setSaving(true)
     setSaveError('')
     try {
-      onSaved(await updateProjectItem(project.id, item.id, { ...text, adjustments }))
+      onSaved(await updateProjectItem(project.id, item.id, {
+        ...text, adjustments, ...(video ? {} : { overlay: visibleOverlay }),
+      }))
     } catch (error) {
       setSaveError(error instanceof Error ? error.message : 'Could not save this edit.')
     } finally {
@@ -181,6 +187,11 @@ export function ProjectItemEditor({ project, item, onClose, onSaved }: {
             <button type="button" aria-pressed={panel === 'text'} onClick={() => setPanel('text')}>
               <Type size={16} aria-hidden="true" /> Text
             </button>
+            {!video && (
+              <button type="button" aria-pressed={panel === 'overlay'} onClick={() => setPanel('overlay')}>
+                <Sticker size={16} aria-hidden="true" /> On photo
+              </button>
+            )}
           </div>
           {panel === 'adjust' ? (
             <div className="ff-editor-options">
@@ -233,6 +244,11 @@ export function ProjectItemEditor({ project, item, onClose, onSaved }: {
               <button type="button" className="ff-editor-link ff-editor-reset"
                 onClick={() => applyAdjustments(defaults)}>Reset adjustments</button>
             </div>
+          ) : panel === 'overlay' ? (
+            <PhotoOverlayControls overlay={overlay} onChange={(value) => {
+              setOverlay(value)
+              setSaveError('')
+            }} />
           ) : (
             <div className="ff-editor-options">
               <label className="ff-editor-field">Title

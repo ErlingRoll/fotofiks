@@ -7,7 +7,7 @@ from tempfile import TemporaryDirectory
 from threading import Event
 from unittest.mock import patch
 
-from PIL import Image
+from PIL import Image, ImageChops
 from starlette.exceptions import HTTPException
 
 from backend import project_edits, project_media
@@ -91,6 +91,42 @@ class ProjectMediaTest(unittest.TestCase):
         self.assertEqual(project_media.list_items(self.project), [])
         self.assertEqual(list((self.project / "items").iterdir()), [])
 
+    def test_photo_overlay_draft_save_and_clear_preserve_the_source(self):
+        photo = self.source("forest.png")
+        original = photo[1].read_bytes()
+        item, = project_media.add_items(self.project, [photo])["items"]
+        self.assertIsNone(item["overlay"])
+        _, plain = read_response(project_media.preview_response(self.project, item))
+        overlay = {"text": "På tur i Ålesund", "icon": "norway", "position": "top-right", "size": "large", "appearance": "paper"}
+        saved = project_media.update_item(self.project, item["id"], {"overlay": overlay})
+        self.assertEqual(saved["overlay"], overlay)
+        self.assertNotEqual(saved["previewUrl"], item["previewUrl"])
+        self.assertNotEqual(saved["thumbnailUrl"], item["thumbnailUrl"])
+        draft, media_type = project_media.render_draft(self.project, saved, saved["adjustments"], overlay)
+        _, preview = read_response(project_media.preview_response(self.project, saved))
+        self.assertEqual(media_type, "image/png")
+        self.assertEqual(draft, preview)
+        with Image.open(BytesIO(plain)) as before, Image.open(BytesIO(preview)) as after:
+            left, top, right, bottom = ImageChops.difference(before, after).getbbox()
+            self.assertGreater(left, 15)
+            self.assertGreaterEqual(top, 2)
+            self.assertLessEqual(right, 58)
+            self.assertLess(bottom, 20)
+
+        cleared = project_media.update_item(self.project, saved["id"], {"overlay": None})
+        self.assertEqual(cleared["previewUrl"], item["previewUrl"])
+        self.assertEqual(read_response(project_media.preview_response(self.project, cleared)), (200, plain))
+        self.assertEqual(project_media.original_path(self.project, cleared).read_bytes(), original)
+
+    def test_invalid_photo_overlays_cannot_change_project_items(self):
+        image, video = project_media.add_items(self.project, [self.source("photo.png"), self.source("clip.mov", "video")])["items"]
+        for target, overlay in ((image, {"text": "x" * 97}), (image, {"icon": "unknown"}),
+                                (image, {"position": []}), (video, {"text": "Hello"})):
+            with self.subTest(target=target["name"], overlay=overlay), self.assertRaises(HTTPException) as error:
+                project_media.update_item(self.project, target["id"], {"overlay": overlay})
+            self.assertEqual(error.exception.status_code, 400)
+        self.assertEqual(project_media.list_items(self.project), [image, video])
+
     def test_concurrent_adds_deduplicate_source_copies(self):
         photo = self.source("forest.png")
         with ThreadPoolExecutor(max_workers=2) as workers:
@@ -135,11 +171,11 @@ class ProjectMediaTest(unittest.TestCase):
         resume = Event()
         write_preview = project_media.write_preview
 
-        def pause_old_render(source, target, settings, thumbnail):
-            if not settings["brightness"]:
+        def pause_old_render(source, target, state, thumbnail):
+            if not state["adjustments"]["brightness"]:
                 entered.set()
                 self.assertTrue(resume.wait(timeout=5))
-            write_preview(source, target, settings, thumbnail)
+            write_preview(source, target, state, thumbnail)
 
         with patch.object(project_media, "write_preview", side_effect=pause_old_render), ThreadPoolExecutor() as workers:
             running = workers.submit(project_media.preview_response, self.project, item, thumbnail=True)

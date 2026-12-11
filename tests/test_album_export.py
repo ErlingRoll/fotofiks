@@ -58,6 +58,7 @@ class AlbumExportTests(unittest.TestCase):
         project_media.update_item(self.project, first["id"], {
             "title": "My little <garden>", "caption": "First line\nSecond line",
             "style": "playful", "adjustments": settings,
+            "overlay": {"text": '<Bloom> "day"', "icon": "flower", "position": "bottom-right", "size": "large"},
         })
         project_media.update_item(self.project, second["id"], {
             "title": "A moment in blue", "style": "artsy",
@@ -68,6 +69,7 @@ class AlbumExportTests(unittest.TestCase):
         html = album_export.album_preview(self.project).body.decode()
         self.assertIn("/album/assets/", html)
         self.assertIn("My little &lt;garden&gt;", html)
+        self.assertIn("&lt;Bloom&gt; &quot;day&quot;", html)
         self.assertLess(html.index("A moment in blue"), html.index("My little &lt;garden&gt;"))
         preview = album_export.album_asset(self.project, first["id"])
         self.assertEqual(preview.media_type, "image/png")
@@ -102,6 +104,7 @@ class AlbumExportTests(unittest.TestCase):
                 self.assertEqual(image.mode, "RGBA")
                 self.assertEqual(image.getpixel((0, 0))[-1], 120)
                 self.assertNotEqual(image.getpixel((0, 0))[:3], (180, 64, 40))
+                self.assertEqual(image.getchannel("A").getextrema(), (120, 255))
             exported_video = self.root / "exported.mp4"
             exported_video.write_bytes(archive.read("media/001.mp4"))
         audio = video_render.run(exported_video, ["-map", "0:a:0", "-f", "wav", "pipe:1"], timeout=20)
@@ -112,7 +115,10 @@ class AlbumExportTests(unittest.TestCase):
         photo = self.root / "wide.jpg"
         Image.new("RGB", (1800, 1200), (90, 150, 210)).save(photo)
         clip = self.camera_clip((1440, 960))
-        self.add_items(photo, clip)
+        item, _ = self.add_items(photo, clip)
+        project_media.update_item(self.project, item["id"], {
+            "overlay": {"icon": "norway", "position": "top-left", "size": "large"},
+        })
 
         job_id = self.start_job("preview")
         status = self.wait_for_job(job_id)
@@ -124,6 +130,8 @@ class AlbumExportTests(unittest.TestCase):
             self.assertIn('src="media/001.jpg"', archive.read("index.html").decode())
             with Image.open(BytesIO(archive.read("media/001.jpg"))) as image:
                 self.assertEqual(image.size, (1200, 800))
+                bg_red, bg_green, bg_blue = image.getpixel((70, 45))
+                self.assertGreater(min(bg_red, bg_green, bg_blue), 200)
             preview_clip = self.root / "preview.mp4"
             preview_clip.write_bytes(archive.read("media/002.mp4"))
         frame = video_render.run(

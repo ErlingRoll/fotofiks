@@ -24,7 +24,7 @@ from starlette.responses import FileResponse, JSONResponse, Response
 from starlette.routing import Mount, Route
 from starlette.staticfiles import StaticFiles
 
-from . import album_export, organization, project_edits, project_media, sd_cards
+from . import album_export, organization, photo_overlay, project_edits, project_media, sd_cards
 
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -449,7 +449,8 @@ def delete_project_item(request: Request) -> JSONResponse:
 def render_item_draft(project: Path, item_id: str, body: dict) -> Response:
     item = project_media.get_item(project, item_id)
     settings = project_edits.read_adjustments(body)
-    data, media_type = project_media.render_draft(project, item, settings)
+    overlay = photo_overlay.read_overlay(body.get("overlay", item["overlay"]), item["kind"])
+    data, media_type = project_media.render_draft(project, item, settings, overlay)
     return Response(data, media_type=media_type, headers={"Cache-Control": "no-store"})
 
 
