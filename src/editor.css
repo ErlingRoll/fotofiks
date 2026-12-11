@@ -488,6 +488,7 @@ button.ff-editor-photo-badge:active { cursor: grabbing; }
 }
 
 .ff-editor-workbench .ff-editor-stage {
+  grid-area: 1 / 1;
   width: 100%;
   height: 100%;
   padding: 0;
