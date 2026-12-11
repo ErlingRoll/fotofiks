@@ -100,6 +100,7 @@ export default function LibraryExplorer({ folders, folderId, ready, children, on
   onMove: (itemId: string, folderId: string | null) => Promise<void>
 }) {
   const list = useRef<HTMLDivElement>(null)
+  const path = useRef<HTMLElement>(null)
   const menuElement = useRef<HTMLDivElement>(null)
   const opener = useRef<HTMLElement | null>(null)
   const [menu, setMenu] = useState<{ x: number; y: number; parentId: string | null; itemId?: string } | null>(null)
@@ -108,6 +109,11 @@ export default function LibraryExplorer({ folders, folderId, ready, children, on
   const trail = folderTrail(folderId, byId)
   const subfolders = folders.filter((folder) => folder.parentId === folderId)
   const menuItemId = menu?.itemId
+
+  useLayoutEffect(() => {
+    const element = path.current
+    if (element) element.scrollLeft = element.scrollWidth
+  }, [folderId])
 
   useLayoutEffect(() => {
     const element = menuElement.current
@@ -157,17 +163,23 @@ export default function LibraryExplorer({ folders, folderId, ready, children, on
     setAction(next)
   }
 
+  function navigate(id: string | null) {
+    if (id === folderId) return
+    onNavigate(id)
+    list.current?.focus({ preventScroll: true })
+  }
+
   return (
     <>
       <div className="explorer-toolbar">
-        <nav className="folder-path" aria-label="Library path">
+        <nav className="folder-path" ref={path} aria-label="Library path">
           <button type="button" title="Library" aria-current={folderId === null ? 'page' : undefined}
-            onClick={() => onNavigate(null)}>Library</button>
+            onClick={() => navigate(null)}>Library</button>
           {trail.map(({ id, name }) => (
             <span key={id}>
               <ChevronRight size={12} aria-hidden="true" />
               <button type="button" title={name} aria-current={id === folderId ? 'page' : undefined}
-                onClick={() => onNavigate(id)}>{name}</button>
+                onClick={() => navigate(id)}>{name}</button>
             </span>
           ))}
         </nav>
@@ -181,7 +193,7 @@ export default function LibraryExplorer({ folders, folderId, ready, children, on
         onContextMenu={openMenu}>
         {subfolders.map(({ id, name }) => (
           <button key={id} type="button" className="library-entry folder-entry" data-folder-id={id} title={name}
-            onClick={() => onNavigate(id)}>
+            onClick={() => navigate(id)}>
             <Folder size={19} aria-hidden="true" />
             <span className="truncate">{name}</span>
             <ChevronRight size={14} className="ml-auto" aria-hidden="true" />

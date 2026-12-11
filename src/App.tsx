@@ -1,6 +1,6 @@
 import {
   LuAperture as Aperture, LuArrowDown as ArrowDown, LuArrowDownToLine as ArrowDownToLine,
-  LuArrowLeft as ArrowLeft, LuArrowUp as ArrowUp, LuChevronDown as ChevronDown,
+  LuArrowUp as ArrowUp, LuChevronDown as ChevronDown,
   LuCircleAlert as CircleAlert, LuClapperboard as Clapperboard, LuCopyPlus as CopyPlus,
   LuFolderOpen as FolderOpen,
   LuImage as ImageIcon, LuImages as Images, LuListChecks as ListChecks, LuLoaderCircle as LoaderCircle,
@@ -235,8 +235,8 @@ export default function App() {
     ?? visibleItems[0]
   const preview = selected && displayedVersion(selected, rawPreferences)
   const pairedRaw = selected?.versions[1]
-  const editItems = bulkMode ? visibleItems.filter((item) => checkedIds.has(item.id)) : selected ? [selected] : []
-  const allVisibleChecked = visibleItems.length > 0 && editItems.length === visibleItems.length
+  const editItems = bulkMode ? items.filter((item) => checkedIds.has(item.id)) : selected ? [selected] : []
+  const allVisibleChecked = visibleItems.length > 0 && visibleItems.every((item) => checkedIds.has(item.id))
   const currentItem = projectItems?.find((item) => item.id === selectedProjectId) ?? projectItems?.[0]
   const currentIndex = currentItem && projectItems ? projectItems.indexOf(currentItem) : -1
   const previewName = view === 'library' ? preview?.name : selectedEdit?.name ?? (currentItem?.title || currentItem?.name)
@@ -311,8 +311,6 @@ export default function App() {
     if (id === folderId) return
     setFolderId(id)
     setSelectedId(null)
-    setBulkMode(false)
-    setCheckedIds(new Set())
   }
 
   async function moveLibraryItem(itemId: string, destination: string | null) {
@@ -348,6 +346,11 @@ export default function App() {
       mutatingProject.current = false
       setWorking(false)
     }
+  }
+
+  function chooseProjectMedia() {
+    setBulkMode(true)
+    setView('library')
   }
 
   function addSelection() {
@@ -526,6 +529,16 @@ export default function App() {
     importFiles(Array.from(event.dataTransfer.files))
   }
 
+  const addToProjectButton = (
+    <button className="button button-primary" type="button"
+      disabled={working || creatingProject || !project || !projectItems || !editItems.length} onClick={addSelection}>
+      {working ? <LoaderCircle size={17} className="animate-spin" aria-hidden="true" />
+        : <CopyPlus size={17} aria-hidden="true" />}
+      {working ? 'Adding copies…' : editItems.length === 0 ? 'Add to project'
+        : editItems.length === 1 ? 'Add copy to project' : `Add ${editItems.length} copies to project`}
+    </button>
+  )
+
   return (
     <div
       className="workspace"
@@ -597,7 +610,7 @@ export default function App() {
           <span className="item-count" aria-label={`${visibleItems.length} of ${folderItems.length} files`}>
             {visibleItems.length === folderItems.length ? folderItems.length : `${visibleItems.length} / ${folderItems.length}`}
           </span>
-          {folderItems.length > 0 && (
+          {(folderItems.length > 0 || bulkMode) && (
             <button type="button" className="library-action ml-auto" aria-pressed={bulkMode} onClick={() => {
               setBulkMode(!bulkMode)
               setCheckedIds(new Set())
@@ -610,9 +623,16 @@ export default function App() {
         {items.length > 0 && <LibraryFilterControls filters={filters} labels={labels} onChange={updateFilters} />}
         {bulkMode && visibleItems.length > 0 && (
           <button type="button" className="library-action select-visible" onClick={() => {
-            setCheckedIds(new Set(allVisibleChecked ? [] : visibleItems.map((item) => item.id)))
+            setCheckedIds((current) => {
+              const next = new Set(current)
+              for (const { id } of visibleItems) {
+                if (allVisibleChecked) next.delete(id)
+                else next.add(id)
+              }
+              return next
+            })
           }}>
-            {allVisibleChecked ? 'Clear selection' : 'Select all visible'}
+            {allVisibleChecked ? 'Clear visible selection' : 'Select all visible'}
           </button>
         )}
         {view === 'library' && <LibraryExplorer folders={folders} folderId={folderId} ready={!loading && !failedToLoad}
@@ -654,15 +674,18 @@ export default function App() {
             )
           })}
         </LibraryExplorer>}
+        {bulkMode && project && (visibleItems.length > 0 || editItems.length > 0) && (
+          <div className="library-submit">{addToProjectButton}</div>
+        )}
         <ImportNotice progress={progress} result={result} onDismiss={() => setResult(null)} />
       </aside>
 
       <aside className="sidebar" aria-labelledby="project-media-title" hidden={view !== 'project'}>
-        <div className="sidebar-head">
+        <div className="sidebar-head flex-wrap">
           <h2 id="project-media-title">Project media</h2>
           {projectItems && <span className="item-count" aria-label={`${projectItems.length} items`}>{projectItems.length}</span>}
-          <button className="library-action ml-auto" type="button" onClick={() => setView('library')}>
-            <Plus size={15} aria-hidden="true" /> Add
+          <button className="library-action ml-auto" type="button" onClick={chooseProjectMedia}>
+            <Plus size={15} aria-hidden="true" /> Add media
           </button>
         </div>
         <div className="library-list">
@@ -728,8 +751,8 @@ export default function App() {
             : projectError ? <StudioEmpty title="Project media unavailable" />
             : project && !projectItems ? <p className="text-sm text-muted" role="status">Loading project…</p>
             : project ? <StudioEmpty title="Make this album yours" description="Add photos or videos from the library to start editing." icon={PanelsTopLeft}>
-              <button className="button button-primary" type="button" onClick={() => setView('library')}>
-                <ArrowLeft size={16} aria-hidden="true" /> Browse library
+              <button className="button button-primary" type="button" onClick={chooseProjectMedia}>
+                <Plus size={16} aria-hidden="true" /> Choose media
               </button>
             </StudioEmpty> : <StudioEmpty title="Start a project" icon={PanelsTopLeft}
               description="Create or select a project to edit copies and build an album." />)}
@@ -759,14 +782,7 @@ export default function App() {
                   <div><dt>Size</dt><dd>{formatSize(preview.size)}</dd></div>
                 </dl>
               ) : <p className="text-sm text-muted">Select a photo or video to see its details.</p>}
-              {(preview || bulkMode) && (
-                <button className="button button-primary" type="button"
-                  disabled={working || creatingProject || !project || !projectItems || !editItems.length} onClick={addSelection}>
-                  {working ? <LoaderCircle size={17} className="animate-spin" aria-hidden="true" />
-                    : <CopyPlus size={17} aria-hidden="true" />}
-                  {working ? 'Adding copies…' : editItems.length > 1 ? `Add ${editItems.length} copies to project` : 'Add copy to project'}
-                </button>
-              )}
+              {!bulkMode && preview && addToProjectButton}
               {(preview || bulkMode) && !project && <p className="text-xs text-muted">Select or create a project first.</p>}
               {projectError && <p className="text-xs text-muted">Open Project to retry loading project media.</p>}
             </section>

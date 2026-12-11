@@ -42,13 +42,14 @@ Open [Fotofix](http://127.0.0.1:8000).
 
 ## Organize the library
 
+- Right-click in the Library file list and choose **New folder** to create a folder in Fotofix. Open folders to browse their contents, and use the path above the list to go back. Imports go into the open folder. To relocate an existing file, right-click it and choose **Move to folder**.
 - Open a photo or video and enter a tag or album name below the preview. Type a new name or pick an existing one. A file can belong to several albums and have several tags.
 - Use **Select** to add or remove tags and albums across multiple files. Search by filename and use the album and tag filters to narrow the library.
 - Fotofix saves album membership and tags in `organization.sqlite3` alongside the imported originals. Albums appear in the filter while they contain files.
 
 ## Build a project album
 
-- Choose **New project**, then select library media and choose **Add copy to project**. Use **Select** to copy several files at once. When a photo has both JPEG and Sony RAW versions, choose the source version before copying.
+- Open a project and choose **Add media**. Check the photos and videos you want or choose **Select all visible**, then use the add button below the list to copy the selection. To copy a single file from **Library**, open it and choose **Add copy to project**. When a photo has both JPEG and Sony RAW versions, choose the source version before copying.
 - Open a copy in **Project** and choose **Edit photo** or **Edit video**. Try a look such as **Polish**, **Golden hour**, or **Soft film**, then fine-tune brightness, contrast, saturation, and warmth. Photos also support crop, rotate, and flip. Video adjustments show a still-frame look preview in the editor and apply to the full clip on export. Animated images use their first frame.
 - Use **Text** to add a title and caption with Classic, Playful, or Artsy styling. Save your changes, then use the up and down arrows to arrange the album. Project copies and edits live under `.projects` in the media storage directory. **Saved edits** gives access to image copies made with earlier versions.
 - Use **On photo** in the photo editor to place a short caption, a sticker, or both inside the photo. Drag the caption or move it with the arrow keys, or choose a preset position. The overlay appears in the live preview and renders into exported photos.
