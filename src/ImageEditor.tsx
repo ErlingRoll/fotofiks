@@ -292,7 +292,7 @@ export function ProjectItemEditor({ project, item, onClose, onSaved }: {
         <footer className="ff-editor-footer">
           {saveError && <p className="ff-editor-save-error" role="alert">{saveError}</p>}
           <button type="button" className="button button-secondary" disabled={saving} onClick={onClose}>Cancel</button>
-          <button className="button button-primary" disabled={!readyToSave || saving}>
+          <button type="submit" className="button button-primary" disabled={!readyToSave || saving}>
             {saving ? 'Saving…' : 'Save changes'}
           </button>
         </footer>
