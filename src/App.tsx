@@ -12,7 +12,9 @@ import { toast } from 'react-toastify'
 import AlbumControls from './AlbumControls'
 import { ProjectItemEditor } from './ImageEditor'
 import LibraryExplorer from './LibraryExplorer'
-import { deleteLibraryEntries, listFolders, moveFiles, type LibraryDeleteTarget, type LibraryFolder } from './libraryFolders'
+import {
+  countFolderFiles, deleteLibraryEntries, listFolders, moveFiles, type LibraryDeleteTarget, type LibraryFolder,
+} from './libraryFolders'
 import LibraryWorkspace from './LibraryWorkspace'
 import {
   filterLibrary, initialFilters, libraryLabels, LibraryFilterControls, MediaOrganization, type LibraryFilters,
@@ -234,6 +236,7 @@ export default function App() {
   const mutatingProject = useRef(false)
   const activeProjectId = useRef<string | null>(null)
   const items = useMemo(() => groupMedia(files), [files])
+  const folderFileCounts = useMemo(() => countFolderFiles(folders, files), [folders, files])
   const labels = useMemo(() => libraryLabels(items), [items])
   const folderItems = useMemo(() => items.filter((item) => item.versions[0].folderId === folderId), [items, folderId])
   const visibleItems = useMemo(() => filterLibrary(folderItems, filters), [folderItems, filters])
@@ -747,7 +750,8 @@ export default function App() {
                 {allVisibleChecked ? 'Clear visible selection' : 'Select all visible'}
               </button>
             )}
-            <LibraryExplorer folders={folders} folderId={folderId} ready={!loading && !failedToLoad} importing={Boolean(progress)}
+            <LibraryExplorer folders={folders} folderId={folderId} fileCounts={folderFileCounts}
+              ready={!loading && !failedToLoad} importing={Boolean(progress)}
               onNavigate={navigateFolder} onMove={moveLibraryItem} onDropImport={importDroppedFiles}
               onDelete={deleteFromLibrary}
               onPreview={(id) => {

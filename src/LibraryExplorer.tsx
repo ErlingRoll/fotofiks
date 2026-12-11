@@ -1,5 +1,5 @@
 import {
-  LuChevronRight as ChevronRight, LuCopyPlus as CopyPlus, LuEye as Eye, LuFolder as Folder,
+  LuArrowUp as ArrowUp, LuChevronRight as ChevronRight, LuCopyPlus as CopyPlus, LuEye as Eye,
   LuFolderInput as FolderInput, LuFolderPlus as FolderPlus, LuFolderUp as FolderUp, LuTrash2 as Trash,
 } from 'react-icons/lu'
 import { useEffect, useLayoutEffect, useRef, useState, type DragEvent, type FormEvent, type MouseEvent, type ReactNode } from 'react'
@@ -11,6 +11,20 @@ type FolderAction =
   | { kind: 'create'; parentId: string | null }
   | { kind: 'move'; itemId: string }
   | { kind: 'delete'; target: LibraryDeleteTarget }
+
+function FolderArtwork({ parent = false }: { parent?: boolean }) {
+  return (
+    <span className="library-card-art" aria-hidden="true">
+      <span className="library-folder-shape">
+        {parent && <ArrowUp size={24} strokeWidth={2.4} />}
+      </span>
+    </span>
+  )
+}
+
+function fileCountLabel(count: number) {
+  return count === 1 ? '1 file' : `${count.toLocaleString()} files`
+}
 
 function folderTrail(id: string | null, byId: Map<string, LibraryFolder>) {
   const trail: LibraryFolder[] = []
@@ -100,10 +114,11 @@ function FolderDialog({ action, folderId, byId, onSubmit, onClose }: {
 }
 
 export default function LibraryExplorer({
-  folders, folderId, ready, importing, children, onNavigate, onCreated, onMove, onDropImport, onPreview, onAdd, onDelete,
+  folders, folderId, fileCounts, ready, importing, children, onNavigate, onCreated, onMove, onDropImport, onPreview, onAdd, onDelete,
 }: {
   folders: LibraryFolder[]
   folderId: string | null
+  fileCounts: Map<string | null, number>
   ready: boolean
   importing: boolean
   children: ReactNode
@@ -276,16 +291,24 @@ export default function LibraryExplorer({
           {folderId !== null && (
             <button type="button" className="library-card folder-card parent-folder-card" data-parent-tile
               aria-label={`Parent folder: ${parentName}`} title={`Go up to ${parentName}`}
+              aria-describedby="library-parent-file-total"
               {...dropTarget(parentId)} onClick={() => navigate(parentId)}>
-              <span className="library-card-art"><FolderUp size={38} strokeWidth={1.5} aria-hidden="true" /></span>
-              <span className="library-card-info truncate"><span aria-hidden="true">..</span> <span>{parentName}</span></span>
+              <FolderArtwork parent />
+              <span className="library-card-info">
+                <span className="block truncate"><span className="parent-folder-dots" aria-hidden="true">..</span> {parentName}</span>
+                <span id="library-parent-file-total" className="library-card-meta">{fileCountLabel(fileCounts.get(parentId) ?? 0)}</span>
+              </span>
             </button>
           )}
           {subfolders.map(({ id, name }) => (
             <button key={id} type="button" className="library-card folder-card" data-folder-id={id} title={name}
+              aria-label={name} aria-describedby={`library-folder-file-total-${id}`}
               {...dropTarget(id)} onClick={() => navigate(id)}>
-              <span className="library-card-art"><Folder size={38} strokeWidth={1.5} aria-hidden="true" /></span>
-              <span className="library-card-info truncate">{name}</span>
+              <FolderArtwork />
+              <span className="library-card-info">
+                <span className="block truncate">{name}</span>
+                <span id={`library-folder-file-total-${id}`} className="library-card-meta">{fileCountLabel(fileCounts.get(id) ?? 0)}</span>
+              </span>
             </button>
           ))}
           {children}

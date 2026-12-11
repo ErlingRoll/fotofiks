@@ -1,4 +1,4 @@
-import { readResponse } from './media'
+import { readResponse, type MediaItem } from './media'
 
 export interface LibraryFolder {
   id: string
@@ -14,6 +14,29 @@ export interface DeletedLibraryEntries {
 export type LibraryDeleteTarget =
   | { kind: 'folder'; id: string; name: string }
   | { kind: 'file'; id: string; name: string; paired: boolean }
+
+export function countFolderFiles(folders: LibraryFolder[], files: MediaItem[]): Map<string | null, number> {
+  const children = new Map<string | null, LibraryFolder[]>()
+  for (const folder of folders) {
+    const siblings = children.get(folder.parentId)
+    if (siblings) siblings.push(folder)
+    else children.set(folder.parentId, [folder])
+  }
+
+  const totals = new Map<string | null, number>()
+  for (const { folderId } of files) totals.set(folderId, (totals.get(folderId) ?? 0) + 1)
+
+  const ordered = [...(children.get(null) ?? [])]
+  for (const { id } of ordered) {
+    for (const child of children.get(id) ?? []) ordered.push(child)
+  }
+
+  // Add each subtree to its parent after processing its descendants.
+  for (const { id, parentId } of ordered.reverse()) {
+    totals.set(parentId, (totals.get(parentId) ?? 0) + (totals.get(id) ?? 0))
+  }
+  return totals
+}
 
 export async function listFolders(): Promise<LibraryFolder[]> {
   return readResponse(await fetch('/api/media/folders'), 'Could not load library folders.')
