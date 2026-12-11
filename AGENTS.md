@@ -2,7 +2,7 @@
 
 ## Keep agent work in separate worktrees
 
-- Treat the primary checkout and any checkout used by the user or another agent as their workspace. Do not switch branches, pull, merge, or edit files there as part of agent work, even if that checkout is clean.
+- Treat the primary checkout and any checkout used by the user or another agent as their workspace. Keep their current branch and use your own worktree for development, even if their checkout is clean. The only routine integration in the primary checkout is the final fast-forward of clean local main described below.
 - Before editing, run `git status --short --branch` and `git worktree list` to identify the current checkouts. Fetch `origin` and create a separate worktree on your own task-specific branch from `origin/main`. Use `git worktree add -b codex/<task> <worktree-path> origin/main`. Verify the branch from inside that worktree and use that checkout for edits, builds, and merges.
 - Before resuming work on an existing feature branch, merge the latest main into your own worktree with `git pull --no-rebase origin main`. If main cannot be fetched or merged, report the blocker before starting feature work.
 
@@ -27,7 +27,9 @@
 
 - Have a subagent review every feature diff against the requirements and check the validation results before publishing it to `main`. For a UI change, have them inspect the visual evidence too. If you cannot start a subagent, tell the user and hand off the branch, diff, and check results so a human can review the code manually or another worker can take over and arrange the review.
 - Fix the issues the reviewer finds, rerun the relevant checks, and send the updated diff back for review. Repeat until the checks pass and the reviewer explicitly approves the final code.
-- Once the final code is approved, land the feature on `origin/main` from your own worktree. Use a fast-forward push from the reviewed branch when it contains the current remote main. If branch protection requires a pull request, use the required merge process. Leave the user's checkout on their branch.
+- Once the final code is approved, land the feature on `origin/main` from your own worktree. Use a fast-forward push from the reviewed branch when it contains the current remote main. If branch protection requires a pull request, use the required merge process.
+- After publishing to `origin/main`, fetch and fast-forward the user's local `main` as part of the same task. If `main` is checked out in the clean primary checkout, run `git -C <primary-checkout> merge --ff-only origin/main`. If `main` is not checked out in any worktree, run `git fetch --no-tags origin refs/heads/main:refs/heads/main` from your own worktree. Verify that local `main` matches `origin/main` and that the primary checkout's selected branch is unchanged.
+- If local `main` has diverged, has uncommitted changes in its checkout, or is checked out in another agent's worktree, preserve that state and coordinate with its owner. Report any blocker to local synchronization. Keep existing processes running during the update.
 - If further fixes cannot meet the acceptance criteria, stop. Tell the user what failed, what you tried, and why the feature cannot pass review. Keep unapproved code off `main`.
 
 ## Hand off your changes
