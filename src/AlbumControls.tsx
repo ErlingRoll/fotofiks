@@ -21,7 +21,9 @@ export default function AlbumControls({ project, hasItems, disabled, revision }:
   revision: number
 }) {
   const dialog = useRef<HTMLDialogElement>(null)
+  const previewFrame = useRef<HTMLIFrameElement>(null)
   const [open, setOpen] = useState(false)
+  const [viewingPhoto, setViewingPhoto] = useState(false)
   const [starting, setStarting] = useState(false)
   const [job, setJob] = useState<ExportJob | null>(null)
   const [quality, setQuality] = useState<ExportQuality>('full')
@@ -32,6 +34,19 @@ export default function AlbumControls({ project, hasItems, disabled, revision }:
   const base = `/api/projects/${encodeURIComponent(project.id)}/album`
   const jobId = job?.id
   const processing = job?.state === 'queued' || job?.state === 'running'
+
+  useEffect(() => {
+    if (!open) return
+
+    function onPreviewMessage(event: MessageEvent) {
+      if (event.origin !== 'null' || event.source !== previewFrame.current?.contentWindow) return
+      if (event.data === 'fotofix:album-photo-open') setViewingPhoto(true)
+      if (event.data === 'fotofix:album-photo-close') setViewingPhoto(false)
+    }
+
+    window.addEventListener('message', onPreviewMessage)
+    return () => window.removeEventListener('message', onPreviewMessage)
+  }, [open])
 
   useEffect(() => {
     if (!jobId || !processing) return
@@ -85,6 +100,7 @@ export default function AlbumControls({ project, hasItems, disabled, revision }:
 
   function showPreview() {
     setOpen(true)
+    setViewingPhoto(false)
     setPreviewAttempt((current) => current + 1)
     dialog.current?.showModal()
   }
@@ -125,7 +141,11 @@ export default function AlbumControls({ project, hasItems, disabled, revision }:
           <LuArrowDownToLine size={17} aria-hidden="true" /> {busy ? 'Export progress' : 'Export album'}
         </button>
       </div>
-      <dialog className="album-dialog" ref={dialog} aria-labelledby="album-dialog-title" onClose={() => setOpen(false)}>
+      <dialog className={`album-dialog${viewingPhoto ? ' album-dialog--photo' : ''}`} ref={dialog}
+        aria-labelledby="album-dialog-title" onClose={() => {
+          setOpen(false)
+          setViewingPhoto(false)
+        }}>
         <div className="album-dialog-layout">
           <header>
             <div className="min-w-0">
@@ -136,7 +156,8 @@ export default function AlbumControls({ project, hasItems, disabled, revision }:
               <LuX size={20} aria-hidden="true" />
             </button>
           </header>
-          {open && <iframe key={previewAttempt} title="Preview of the exported album" src={`${base}/preview`} sandbox="" />}
+          {open && <iframe key={previewAttempt} ref={previewFrame} title="Preview of the exported album" src={`${base}/preview`}
+            sandbox="allow-scripts" allowFullScreen onLoad={() => setViewingPhoto(false)} />}
           <footer>
             <div className="album-export-status" role={feedback ? 'alert' : 'status'}>
               {feedback || (busy

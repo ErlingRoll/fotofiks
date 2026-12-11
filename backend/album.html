@@ -82,8 +82,104 @@
     .artsy figcaption { border-inline-start: .2rem solid #b9a5ff; }
     .artsy h2 { color: #e1d6ff; font-style: italic; }
     .empty { text-align: center; color: #c4bed3; }
+
+    .album-photo { display: block; cursor: zoom-in; }
+    .album-photo:focus-visible { outline: 3px solid #daccf9; outline-offset: -4px; }
+    html:has(.photo-viewer[open]) { overflow: hidden; }
+    .photo-viewer {
+      position: fixed;
+      inset: 0;
+      width: 100%;
+      height: 100%;
+      max-width: none;
+      max-height: none;
+      margin: 0;
+      padding: 0;
+      overflow: hidden;
+      border: 0;
+      background: #0c0a11;
+      color: #f5f1fc;
+    }
+    .photo-viewer::backdrop { background: #0c0a11; }
+    .photo-viewer-surface {
+      position: relative;
+      display: grid;
+      grid-template-rows: minmax(0, 1fr) auto;
+      width: 100%;
+      height: 100%;
+      background: #0c0a11;
+    }
+    .photo-viewer-stage {
+      display: grid;
+      min-height: 0;
+      place-items: center;
+      padding: calc(env(safe-area-inset-top, 0px) + 4rem) clamp(3.4rem, 7vw, 6rem) .75rem;
+      touch-action: pan-y;
+    }
+    .photo-viewer-image {
+      width: 100%;
+      height: 100%;
+      min-height: 0;
+      max-height: 100%;
+      background: transparent;
+      object-fit: contain;
+      user-select: none;
+    }
+    .photo-viewer [hidden] { display: none; }
+    .photo-viewer button {
+      display: inline-grid;
+      min-width: 2.8rem;
+      min-height: 2.8rem;
+      place-items: center;
+      border: 1px solid #ffffff29;
+      border-radius: 999px;
+      background: #211b2cee;
+      color: inherit;
+      font: inherit;
+      cursor: pointer;
+    }
+    .photo-viewer button:hover { background: #3b2e4c; }
+    .photo-viewer button:focus-visible { outline: 2px solid #e3d4ff; outline-offset: 3px; }
+    .photo-viewer button[aria-disabled='true'] { opacity: .3; cursor: default; }
+    .photo-viewer-close {
+      position: absolute;
+      z-index: 1;
+      top: calc(env(safe-area-inset-top, 0px) + .8rem);
+      right: calc(env(safe-area-inset-right, 0px) + .85rem);
+      grid-auto-flow: column;
+      gap: .5rem;
+      padding: 0 .85rem;
+    }
+    .photo-viewer-cross { position: relative; width: .9rem; height: .9rem; }
+    .photo-viewer-cross::before, .photo-viewer-cross::after {
+      position: absolute;
+      top: 50%;
+      left: 0;
+      width: 100%;
+      height: 1.5px;
+      background: currentColor;
+      content: '';
+      transform: rotate(45deg);
+    }
+    .photo-viewer-cross::after { transform: rotate(-45deg); }
+    .photo-viewer-nav { position: absolute; z-index: 1; top: 50%; transform: translateY(-50%); }
+    .photo-viewer-previous { left: calc(env(safe-area-inset-left, 0px) + .8rem); }
+    .photo-viewer-next { right: calc(env(safe-area-inset-right, 0px) + .8rem); }
+    .photo-viewer-nav::before {
+      width: .58rem;
+      height: .58rem;
+      border: solid currentColor;
+      border-width: 2px 2px 0 0;
+      content: '';
+      transform: translateX(-.12rem) rotate(45deg);
+    }
+    .photo-viewer-previous::before { transform: translateX(.12rem) rotate(-135deg); }
+    .photo-viewer-count { margin: 0; padding: .2rem 0 calc(env(safe-area-inset-bottom, 0px) + 1rem); color: #c4bed3; text-align: center; }
+    .photo-viewer-error { margin: 0; color: #e1d6eb; text-align: center; }
+
     @media (max-width: 40rem) {
       .gallery { grid-template-columns: minmax(0, 1fr); }
+      .photo-viewer-stage { padding-inline: .5rem; }
     }
   </style>
 </head>
@@ -94,5 +190,18 @@
     $cover
   </header>
   <main>$gallery</main>
+  <dialog class="photo-viewer" id="photo-viewer" aria-label="Full-screen photo viewer">
+    <div class="photo-viewer-surface">
+      <button class="photo-viewer-close" type="button" autofocus><span class="photo-viewer-cross" aria-hidden="true"></span>Close</button>
+      <button class="photo-viewer-nav photo-viewer-previous" type="button" aria-label="Previous photo"></button>
+      <div class="photo-viewer-stage">
+        <img class="photo-viewer-image" alt="" hidden draggable="false">
+        <p class="photo-viewer-error" role="status" hidden>This photo could not be loaded.</p>
+      </div>
+      <button class="photo-viewer-nav photo-viewer-next" type="button" aria-label="Next photo"></button>
+      <p class="photo-viewer-count" role="status"></p>
+    </div>
+  </dialog>
+  <script>$viewer</script>
 </body>
 </html>

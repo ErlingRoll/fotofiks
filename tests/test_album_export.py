@@ -3,6 +3,8 @@ import json
 import subprocess
 import time
 import unittest
+from base64 import b64encode
+from hashlib import sha256
 from io import BytesIO
 from pathlib import Path
 from tempfile import TemporaryDirectory
@@ -67,12 +69,21 @@ class AlbumExportTests(unittest.TestCase):
         project_media.reorder_items(self.project, [second["id"], first["id"]])
         project_media.set_cover(self.project, first['id'])
 
-        html = album_export.album_preview(self.project).body.decode()
+        response = album_export.album_preview(self.project)
+        html = response.body.decode()
         self.assertIn("/album/assets/", html)
         self.assertIn("My little &lt;garden&gt;", html)
         self.assertIn("&lt;Bloom&gt; &quot;day&quot;", html)
         self.assertLess(html.index("A moment in blue"), html.index("My little &lt;garden&gt;"))
-        self.assertIn(f'class="album-cover"><img src="/api/projects/{self.project.name}/album/assets/{first["id"]}"', html)
+        live_cover = f'/api/projects/{self.project.name}/album/assets/{first["id"]}'
+        self.assertIn(f'href="{live_cover}" data-cover-photo', html)
+        self.assertIn(f'href="{live_cover}" data-album-photo', html)
+        self.assertEqual(html.count(' data-album-photo '), 1)
+        self.assertIn('class="photo-viewer-close"', html)
+        self.assertIn('aria-label="Next photo"', html)
+        viewer = html.split('<script>', 1)[1].split('</script>', 1)[0]
+        expected_hash = b64encode(sha256(viewer.encode('utf-8')).digest()).decode('ascii')
+        self.assertIn(f"script-src 'sha256-{expected_hash}'", response.headers['Content-Security-Policy'])
         preview = album_export.album_asset(self.project, first["id"])
         self.assertEqual(preview.media_type, "image/png")
         self.assertEqual(asyncio.run(read_file_prefix(preview)), (206, b"\x89PNG"))
@@ -98,7 +109,9 @@ class AlbumExportTests(unittest.TestCase):
             self.assertIn('class="artsy"', offline)
             self.assertIn('src="media/001.mp4"', offline)
             self.assertIn('src="media/002.png"', offline)
-            self.assertIn('class="album-cover"><img src="media/002.png"', offline)
+            self.assertIn('href="media/002.png" data-cover-photo', offline)
+            self.assertIn('href="media/002.png" data-album-photo', offline)
+            self.assertIn(f'<script>{viewer}</script>', offline)
             self.assertNotIn("/api/", offline)
             with Image.open(BytesIO(archive.read("media/001-poster.jpg"))) as poster:
                 self.assertEqual(poster.size, (96, 64))
@@ -131,7 +144,9 @@ class AlbumExportTests(unittest.TestCase):
         self.assertIn("-album-preview.zip", response.headers["Content-Disposition"])
         self.assertEqual(asyncio.run(read_file_prefix(response)), (206, b"PK\x03\x04"))
         with ZipFile(response.path) as archive:
-            self.assertIn('class="album-cover"><img src="media/001.jpg"', archive.read("index.html").decode())
+            offline = archive.read("index.html").decode()
+            self.assertIn('href="media/001.jpg" data-cover-photo', offline)
+            self.assertIn('href="media/001.jpg" data-album-photo', offline)
             with Image.open(BytesIO(archive.read("media/001.jpg"))) as image:
                 self.assertEqual(image.size, (1200, 800))
                 bg_red, bg_green, bg_blue = image.getpixel((70, 45))

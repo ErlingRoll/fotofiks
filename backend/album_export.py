@@ -1,7 +1,9 @@
 import logging
 import re
+from base64 import b64encode
 from contextlib import ExitStack
 from dataclasses import dataclass
+from hashlib import sha256
 from html import escape
 from pathlib import Path
 from string import Template
@@ -21,6 +23,8 @@ from . import project_edits, project_media, video_render
 
 LOG = logging.getLogger(__name__)
 TEMPLATE = Template(Path(__file__).with_name("album.html").read_text(encoding="utf-8"))
+VIEWER_SCRIPT = Path(__file__).with_name("album_viewer.js").read_text(encoding="utf-8").strip()
+VIEWER_HASH = b64encode(sha256(VIEWER_SCRIPT.encode("utf-8")).digest()).decode("ascii")
 STYLES = {"classic", "playful", "artsy"}
 QUALITIES = {"full", "preview"}
 JOB_LIFETIME = 3600
@@ -30,6 +34,7 @@ ALBUM_SECURITY = {
     **NO_CACHE,
     "Content-Security-Policy": (
         "default-src 'none'; img-src 'self'; media-src 'self'; style-src 'unsafe-inline'; "
+        f"script-src 'sha256-{VIEWER_HASH}'; "
         "base-uri 'none'; form-action 'none'; frame-ancestors 'self'"
     ),
 }
@@ -55,7 +60,10 @@ def figure(item: dict, source: str, poster: str | None = None) -> str:
             "Your browser could not play this video.</video>"
         )
     else:
-        media = f'<img src="{url}" alt="{label}" loading="lazy" decoding="async">'
+        media = (
+            f'<a class="album-photo" href="{url}" data-album-photo aria-label="View {label} full screen">'
+            f'<img src="{url}" alt="{label}" loading="lazy" decoding="async"></a>'
+        )
     style = item["style"] if item["style"] in STYLES else "classic"
     return f'<figure class="{style}">{media}{caption(item)}</figure>'
 
@@ -68,8 +76,12 @@ def gallery(title: str, figures: list[str], cover_url: str | None = None) -> str
     else:
         summary = ""
         body = '<p class="empty">Add photos or videos to see your album here.</p>'
-    cover = f'<div class="album-cover"><img src="{escape(cover_url, quote=True)}" alt=""></div>' if cover_url else ''
-    return TEMPLATE.substitute(title=escape(title), summary=summary, cover=cover, gallery=body)
+    cover = ''
+    if cover_url:
+        url = escape(cover_url, quote=True)
+        cover = (f'<div class="album-cover"><a class="album-photo" href="{url}" data-cover-photo '
+                 f'aria-label="View cover photo full screen"><img src="{url}" alt=""></a></div>')
+    return TEMPLATE.substitute(title=escape(title), summary=summary, cover=cover, gallery=body, viewer=VIEWER_SCRIPT)
 
 
 def project_name(project: Path) -> str:
