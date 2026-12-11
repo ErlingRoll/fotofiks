@@ -167,32 +167,34 @@ export default function AlbumControls({ project, hasItems, disabled, revision }:
                   : job?.state === 'ready' && jobRevision !== revision ? 'The album changed. Prepare a new ZIP to include the latest edits.'
                     : 'Both ZIPs include an offline gallery, photos, and videos.')}
             </div>
-            <label className="album-quality">
-              <span>Export quality</span>
-              <select className="field" value={quality} disabled={busy || !hasItems}
-                onChange={(event) => setQuality(event.target.value as ExportQuality)}>
-                <option value="full">Full quality</option>
-                <option value="preview">Smaller preview</option>
-              </select>
-            </label>
-            {ready ? (
-              <div className="album-download-actions">
-                <button className="button button-secondary" type="button" onClick={() => void startExport(quality)} disabled={busy}>
-                  Export again
+            <div className="album-export-controls">
+              <label className="album-quality">
+                <span>Export quality</span>
+                <select className="field" value={quality} disabled={busy || !hasItems}
+                  onChange={(event) => setQuality(event.target.value as ExportQuality)}>
+                  <option value="full">Full quality</option>
+                  <option value="preview">Smaller preview</option>
+                </select>
+              </label>
+              {ready ? (
+                <div className="album-download-actions">
+                  <button className="button button-secondary" type="button" onClick={() => void startExport(quality)} disabled={busy}>
+                    Export again
+                  </button>
+                  <a className="button button-primary" href={`${base}/export/${job.id}/download`} download>
+                    <LuArrowDownToLine size={17} aria-hidden="true" /> Download ZIP
+                  </a>
+                </div>
+              ) : processing && error ? (
+                <button className="button button-secondary" type="button" onClick={() => setPollAttempt((current) => current + 1)}>
+                  Retry status
                 </button>
-                <a className="button button-primary" href={`${base}/export/${job.id}/download`} download>
-                  <LuArrowDownToLine size={17} aria-hidden="true" /> Download ZIP
-                </a>
-              </div>
-            ) : processing && error ? (
-              <button className="button button-secondary" type="button" onClick={() => setPollAttempt((current) => current + 1)}>
-                Retry status
-              </button>
-            ) : (
-              <button className="button button-primary" type="button" disabled={busy || !hasItems} onClick={() => void startExport(quality)}>
-                <LuArrowDownToLine size={17} aria-hidden="true" /> {feedback ? 'Retry export' : quality === 'preview' ? 'Prepare preview ZIP' : 'Prepare ZIP'}
-              </button>
-            )}
+              ) : (
+                <button className="button button-primary" type="button" disabled={busy || !hasItems} onClick={() => void startExport(quality)}>
+                  <LuArrowDownToLine size={17} aria-hidden="true" /> {feedback ? 'Retry export' : quality === 'preview' ? 'Prepare preview ZIP' : 'Prepare ZIP'}
+                </button>
+              )}
+            </div>
           </footer>
         </div>
       </dialog>
