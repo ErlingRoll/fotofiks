@@ -265,6 +265,8 @@ button, summary { cursor: pointer; }
 
 .library-action:hover, .library-action[aria-pressed="true"] { background: var(--tinted); }
 .select-visible { align-self: flex-start; margin: 8px 9px -2px; }
+.library-submit { flex: none; padding: 9px; border-top: 1px solid var(--edge); }
+.library-submit .button { width: 100%; white-space: normal; }
 .sidebar-message { padding: 10px 7px; color: var(--color-muted); font-size: 12px; line-height: 1.5; }
 .library-row { display: flex; flex-shrink: 0; align-items: center; gap: 3px; }
 
