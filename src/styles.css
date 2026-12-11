@@ -66,8 +66,11 @@ button, summary { cursor: pointer; }
   color: #211931;
 }
 
+.workspace-switcher { display: flex; min-width: 0; align-items: center; gap: 8px; }
+
 .workspace-nav {
   display: flex;
+  flex: none;
   gap: 3px;
   padding: 4px;
   border: 1px solid var(--edge);
@@ -90,6 +93,22 @@ button, summary { cursor: pointer; }
 
 .workspace-nav button:hover { color: var(--ink); }
 .workspace-nav [aria-current="page"] { background: #2c2640; color: var(--color-accent); }
+
+.project-picker { position: relative; display: flex; min-width: 0; align-items: center; gap: 4px; }
+.project-picker > .field { width: 180px; height: 37px; text-overflow: ellipsis; }
+.project-create { flex: none; }
+.project-popover {
+  position: absolute;
+  top: calc(100% + 10px);
+  right: 0;
+  z-index: 1;
+  width: min(280px, calc(100vw - 24px));
+  padding: 12px;
+  border: 1px solid var(--edge);
+  border-radius: 10px;
+  background: var(--surface);
+  box-shadow: 0 16px 36px #08060e99;
+}
 
 .import-controls { display: flex; justify-self: end; align-items: center; gap: 2px; }
 .import-controls > .button { border-radius: 8px 3px 3px 8px; }
@@ -519,16 +538,14 @@ video.preview-media { width: auto; max-width: 100%; max-height: 100%; }
 .version-switch button:hover { color: var(--ink); }
 .version-switch button[aria-pressed="true"] { background: var(--tinted); color: var(--color-accent); }
 
-.inspector-project,
 .inspector-section,
 .organization-panel { display: grid; flex: none; gap: 12px; padding: 16px; border-bottom: 1px solid var(--edge); }
 
 .inspector-section h2, .project-field > span { color: var(--ink); font-size: 13px; font-weight: 670; }
-.project-controls, .project-form, .project-field { display: grid; min-width: 0; gap: 8px; }
+.project-form, .project-field { display: grid; min-width: 0; gap: 8px; }
 .project-field { font-size: 12px; }
 .project-form { grid-template-columns: minmax(0, 1fr) auto; }
-.project-form .field, .project-feedback { grid-column: 1 / -1; }
-.project-create { justify-content: flex-start; }
+.project-form .field, .project-form .project-feedback { grid-column: 1 / -1; }
 .project-feedback { color: var(--color-muted); font-size: 12px; line-height: 1.5; }
 
 .file-details { display: grid; gap: 8px; font-size: 12px; }
@@ -608,8 +625,14 @@ video.preview-media { width: auto; max-width: 100%; max-height: 100%; }
 
 @media (max-width: 900px) {
   .workspace { grid-template-columns: minmax(155px, 1fr) minmax(0, 3fr) minmax(196px, 1.35fr); }
-  .inspector-project, .inspector-section, .organization-panel { padding: 13px; }
+  .inspector-section, .organization-panel { padding: 13px; }
   .sidebar-head { padding-inline: 10px; }
+}
+
+@media (max-width: 800px) {
+  .workspace { grid-template-rows: auto minmax(0, 1fr); }
+  .topbar { grid-template-columns: 1fr auto; gap: 8px; padding: 10px 12px; }
+  .workspace-switcher { grid-column: 1 / -1; grid-row: 2; }
 }
 
 @media (max-width: 700px) {
@@ -619,9 +642,6 @@ video.preview-media { width: auto; max-width: 100%; max-height: 100%; }
     grid-template: auto minmax(320px, 52dvh) auto / minmax(0, 1fr) minmax(0, 1fr);
   }
 
-  .topbar { grid-template-columns: 1fr auto; gap: 8px; padding: 10px 12px; }
-  .workspace-nav { grid-column: 1 / -1; grid-row: 2; }
-  .workspace-nav button { flex: 1; }
   .preview { grid-column: 1 / -1; grid-row: 2; }
   .sidebar { grid-column: 1; grid-row: 3; max-height: 520px; border-top: 1px solid var(--edge); }
   .inspector { grid-column: 2; grid-row: 3; overflow: visible; border-top: 1px solid var(--edge); border-left: 0; }
@@ -630,9 +650,19 @@ video.preview-media { width: auto; max-width: 100%; max-height: 100%; }
   .empty-copy .button { margin-top: 14px; }
 }
 
+@media (max-width: 480px) {
+  .workspace-nav button { gap: 5px; padding-inline: 8px; }
+  .project-picker { flex: 1; }
+  .project-picker > .field { width: 100%; }
+  .project-create > span { display: none; }
+}
+
 @media (max-width: 390px) {
   .workspace { grid-template-columns: minmax(128px, 1fr) minmax(162px, 1.15fr); }
-  .inspector-project, .inspector-section, .organization-panel { padding-inline: 9px; }
+  .workspace-nav button { padding-inline: 6px; }
+  .workspace-nav svg { display: none; }
+  .project-create { width: 34px; padding-inline: 0; }
+  .inspector-section, .organization-panel { padding-inline: 9px; }
   .sidebar-head { flex-wrap: wrap; gap: 3px; }
   .sidebar-head h2 { font-size: 12px; }
   .sidebar-head .library-action { margin-left: 0; }
