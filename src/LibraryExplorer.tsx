@@ -1,15 +1,16 @@
 import {
   LuChevronRight as ChevronRight, LuCopyPlus as CopyPlus, LuEye as Eye, LuFolder as Folder,
-  LuFolderInput as FolderInput, LuFolderPlus as FolderPlus,
+  LuFolderInput as FolderInput, LuFolderPlus as FolderPlus, LuFolderUp as FolderUp, LuTrash2 as Trash,
 } from 'react-icons/lu'
 import { useEffect, useLayoutEffect, useRef, useState, type DragEvent, type FormEvent, type MouseEvent, type ReactNode } from 'react'
 import { createPortal } from 'react-dom'
 import { toast } from 'react-toastify'
-import { createFolder, type LibraryFolder } from './libraryFolders'
+import { createFolder, type LibraryDeleteTarget, type LibraryFolder } from './libraryFolders'
 
 type FolderAction =
   | { kind: 'create'; parentId: string | null }
   | { kind: 'move'; itemId: string }
+  | { kind: 'delete'; target: LibraryDeleteTarget }
 
 function folderTrail(id: string | null, byId: Map<string, LibraryFolder>) {
   const trail: LibraryFolder[] = []
@@ -29,11 +30,12 @@ function FolderDialog({ action, folderId, byId, onSubmit, onClose }: {
   onClose: () => void
 }) {
   const creating = action.kind === 'create'
+  const deleting = action.kind === 'delete'
   const dialog = useRef<HTMLDialogElement>(null)
   const [value, setValue] = useState(creating ? '' : folderId ?? '')
   const [error, setError] = useState('')
   const [saving, setSaving] = useState(false)
-  const destinations = creating ? [] : Array.from(byId.values(), ({ id }) => ({
+  const destinations = action.kind !== 'move' ? [] : Array.from(byId.values(), ({ id }) => ({
     id, path: folderTrail(id, byId).map(({ name }) => name).join(' / '),
   })).sort((a, b) => a.path.localeCompare(b.path))
   const parent = creating && action.parentId !== null ? byId.get(action.parentId) : undefined
@@ -58,16 +60,22 @@ function FolderDialog({ action, folderId, byId, onSubmit, onClose }: {
   }
 
   return (
-    <dialog className="folder-dialog" ref={dialog} aria-labelledby="folder-dialog-title" onClose={onClose}
+    <dialog className="folder-dialog" ref={dialog} aria-labelledby="folder-dialog-title"
+      aria-describedby={deleting ? 'folder-delete-description' : undefined} onClose={onClose}
       onCancel={(event) => { if (saving) event.preventDefault() }}>
       <form onSubmit={submit}>
-        <h3 id="folder-dialog-title">{creating ? 'New folder' : 'Move to folder'}</h3>
+        <h3 id="folder-dialog-title">{creating ? 'New folder' : deleting ? 'Delete from Library?' : 'Move to folder'}</h3>
         {creating ? (
           <label>
             Folder name <span className="text-muted">in {parent?.name ?? 'Library'}</span>
             <input className="field" autoFocus required maxLength={80} value={value} disabled={saving}
               onChange={(event) => setValue(event.target.value)} />
           </label>
+        ) : deleting ? (
+          <p id="folder-delete-description">
+            Move <strong>{action.target.name}</strong>{action.target.kind === 'folder' ? ' and everything inside it'
+              : action.target.paired ? ' and its paired JPEG or RAW version' : ''} to Fotofix’s trash?
+          </p>
         ) : (
           <label>
             Destination
@@ -79,11 +87,11 @@ function FolderDialog({ action, folderId, byId, onSubmit, onClose }: {
         )}
         {error && <p className="folder-error" role="alert">{error}</p>}
         <div className="folder-dialog-actions">
-          <button className="button button-secondary" type="button" disabled={saving}
+          <button className="button button-secondary" type="button" disabled={saving} autoFocus={deleting}
             onClick={() => dialog.current?.close()}>Cancel</button>
-          <button className="button button-primary" type="submit"
-            disabled={saving || (creating ? !value.trim() : value === (folderId ?? ''))}>
-            {creating ? (saving ? 'Creating…' : 'Create') : (saving ? 'Moving…' : 'Move')}
+          <button className={`button ${deleting ? 'button-danger' : 'button-primary'}`} type="submit"
+            disabled={saving || (creating && !value.trim()) || (action.kind === 'move' && value === (folderId ?? ''))}>
+            {creating ? (saving ? 'Creating…' : 'Create') : deleting ? (saving ? 'Deleting…' : 'Delete') : (saving ? 'Moving…' : 'Move')}
           </button>
         </div>
       </form>
@@ -92,7 +100,7 @@ function FolderDialog({ action, folderId, byId, onSubmit, onClose }: {
 }
 
 export default function LibraryExplorer({
-  folders, folderId, ready, importing, children, onNavigate, onCreated, onMove, onDropImport, onPreview, onAdd,
+  folders, folderId, ready, importing, children, onNavigate, onCreated, onMove, onDropImport, onPreview, onAdd, onDelete,
 }: {
   folders: LibraryFolder[]
   folderId: string | null
@@ -105,6 +113,7 @@ export default function LibraryExplorer({
   onDropImport: (files: File[], folderId: string | null) => void
   onPreview: (itemId: string) => void
   onAdd?: (itemId: string) => void
+  onDelete: (target: LibraryDeleteTarget) => Promise<void>
 }) {
   const list = useRef<HTMLDivElement>(null)
   const path = useRef<HTMLElement>(null)
@@ -112,12 +121,19 @@ export default function LibraryExplorer({
   const opener = useRef<HTMLElement | null>(null)
   const draggedItem = useRef<string | null>(null)
   const [dropFolder, setDropFolder] = useState<string | null>(null)
-  const [menu, setMenu] = useState<{ x: number; y: number; parentId: string | null; itemId?: string } | null>(null)
+  const [menu, setMenu] = useState<{
+    x: number; y: number; folderId?: string; file?: LibraryDeleteTarget & { kind: 'file' }; parentTile: boolean
+  } | null>(null)
   const [action, setAction] = useState<FolderAction | null>(null)
   const byId = new Map(folders.map((folder) => [folder.id, folder]))
   const trail = folderTrail(folderId, byId)
   const subfolders = folders.filter((folder) => folder.parentId === folderId)
-  const menuItemId = menu?.itemId
+  const parentId = trail.at(-1)?.parentId ?? null
+  const parentName = trail.at(-2)?.name ?? 'Library'
+  const menuItemId = menu?.file?.id
+  const menuFolder = subfolders.find((folder) => folder.id === menu?.folderId)
+  const deleteTarget: LibraryDeleteTarget | undefined = menu?.file ??
+    (menuFolder && { kind: 'folder', id: menuFolder.id, name: menuFolder.name })
 
   useLayoutEffect(() => {
     const element = path.current
@@ -157,13 +173,18 @@ export default function LibraryExplorer({
     if (!ready || !(event.target instanceof Element)) return
     event.preventDefault()
     const trigger = event.target.closest<HTMLElement>('button, input') ?? event.currentTarget
+    const file = event.target.closest<HTMLElement>('[data-library-item]')
     const bounds = trigger.getBoundingClientRect()
     opener.current = trigger
     setMenu({
       x: event.clientX || bounds.left,
       y: event.clientY || bounds.top,
-      parentId: trigger.dataset.folderId ?? folderId,
-      itemId: event.target.closest<HTMLElement>('[data-library-item]')?.dataset.libraryItem,
+      folderId: trigger.dataset.folderId,
+      parentTile: trigger.hasAttribute('data-parent-tile'),
+      file: file?.dataset.libraryItem ? {
+        kind: 'file', id: file.dataset.libraryItem, name: file.dataset.libraryName ?? 'This file',
+        paired: file.hasAttribute('data-library-paired'),
+      } : undefined,
     })
   }
 
@@ -252,6 +273,14 @@ export default function LibraryExplorer({
       <div className="library-grid-scroll" ref={list} tabIndex={0} role="region" aria-label="Folder contents"
         onContextMenu={openMenu} onDragStart={startDrag} onDragEnd={endDrag}>
         <div className="library-grid">
+          {folderId !== null && (
+            <button type="button" className="library-card folder-card parent-folder-card" data-parent-tile
+              aria-label={`Parent folder: ${parentName}`} title={`Go up to ${parentName}`}
+              {...dropTarget(parentId)} onClick={() => navigate(parentId)}>
+              <span className="library-card-art"><FolderUp size={38} strokeWidth={1.5} aria-hidden="true" /></span>
+              <span className="library-card-info truncate"><span aria-hidden="true">..</span> <span>{parentName}</span></span>
+            </button>
+          )}
           {subfolders.map(({ id, name }) => (
             <button key={id} type="button" className="library-card folder-card" data-folder-id={id} title={name}
               {...dropTarget(id)} onClick={() => navigate(id)}>
@@ -279,7 +308,14 @@ export default function LibraryExplorer({
               buttons[(current + direction + buttons.length) % buttons.length]?.focus()
             }
           }}>
-          {menuItemId ? (
+          {menu.parentTile ? (
+            <button type="button" role="menuitem" onClick={() => {
+              setMenu(null)
+              navigate(parentId)
+            }}>
+              <FolderUp size={16} aria-hidden="true" /> Open parent folder
+            </button>
+          ) : menuItemId ? (
             <>
               <button type="button" role="menuitem" onClick={() => {
                 setMenu(null)
@@ -300,8 +336,13 @@ export default function LibraryExplorer({
               </button>}
             </>
           ) : (
-            <button type="button" role="menuitem" onClick={() => begin({ kind: 'create', parentId: menu.parentId })}>
+            <button type="button" role="menuitem" onClick={() => begin({ kind: 'create', parentId: menu.folderId ?? folderId })}>
               <FolderPlus size={16} aria-hidden="true" /> New folder
+            </button>
+          )}
+          {!menu.parentTile && deleteTarget && (
+            <button className="menu-danger" type="button" role="menuitem" onClick={() => begin({ kind: 'delete', target: deleteTarget })}>
+              <Trash size={16} aria-hidden="true" /> Delete
             </button>
           )}
         </div>, document.body,
@@ -310,7 +351,8 @@ export default function LibraryExplorer({
         <FolderDialog action={action} folderId={folderId} byId={byId}
           onSubmit={async (value) => {
             if (action.kind === 'create') onCreated(await createFolder(action.parentId, value))
-            else await onMove(action.itemId, value || null)
+            else if (action.kind === 'move') await onMove(action.itemId, value || null)
+            else await onDelete(action.target)
           }}
           onClose={() => {
             setAction(null)

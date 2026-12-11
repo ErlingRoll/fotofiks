@@ -79,6 +79,8 @@
 
 .library-card-art img { display: block; width: 100%; height: 100%; min-height: 0; object-fit: cover; }
 .folder-card .library-card-art { background: #262134; color: var(--color-accent); }
+.parent-folder-card .library-card-art { background: #222031; }
+.parent-folder-card .library-card-info > span:first-child { margin-right: 4px; color: var(--color-accent); }
 .library-card[data-drop-active], .folder-path button[data-drop-active] {
   outline: 2px solid var(--color-accent);
   outline-offset: -2px;
@@ -135,6 +137,11 @@
 .library-preview .button { white-space: normal; }
 .library-preview .organization-form { display: grid; grid-template-columns: minmax(0, 1fr) auto; }
 .library-preview .organization-form .button { white-space: nowrap; }
+
+.folder-menu .menu-danger, .folder-menu .menu-danger svg { color: #ffc2cf; }
+.folder-dialog .button-danger { background: #955166; color: #fff4f7; }
+.folder-dialog .button-danger:hover:enabled { background: #a45870; }
+.folder-dialog #folder-delete-description { font-size: 13px; overflow-wrap: anywhere; }
 
 @media (max-width: 760px) {
   .workspace.workspace--library { height: auto; min-height: 100dvh; grid-template: auto 1fr / minmax(0, 1fr); }

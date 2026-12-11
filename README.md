@@ -44,6 +44,7 @@ Open [Fotofix](http://127.0.0.1:8000).
 
 - Browse the Library as a grid and select a file to preview it. Drag the divider to resize the preview on the right. Right-click empty space to create a folder, or right-click a file for actions such as **Move to folder**.
 - Drag library files onto a folder or a breadcrumb to move them. Drop files from your device onto a folder to import them there, or onto the grid to import them into the open folder.
+- In a folder, open the first tile marked **..** to go up one level. To delete a file or a folder, right-click its tile and confirm **Delete**. Fotofix moves the selected files or the folder and its contents to the `.trash` directory inside media storage. Copies already added to projects stay in those projects.
 - Open a photo or video and enter a tag or album name below the preview. Type a new name or pick an existing one. A file can belong to several albums and have several tags.
 - Use **Select** to add or remove tags and albums across multiple files. Search by filename and use the album and tag filters to narrow the library.
 - Fotofix saves album membership and tags in `organization.sqlite3` alongside the imported originals. Albums appear in the filter while they contain files.
