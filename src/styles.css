@@ -268,7 +268,6 @@ button, summary { cursor: pointer; }
 .library-submit { flex: none; padding: 9px; border-top: 1px solid var(--edge); }
 .library-submit .button { width: 100%; white-space: normal; }
 .sidebar-message { padding: 10px 7px; color: var(--color-muted); font-size: 12px; line-height: 1.5; }
-.library-row { display: flex; flex-shrink: 0; align-items: center; gap: 3px; }
 
 .library-checkbox {
   width: 16px;
@@ -321,23 +320,11 @@ button, summary { cursor: pointer; }
 .folder-path button:hover { background: var(--raised); color: var(--ink); }
 .folder-path button[aria-current] { color: var(--ink); font-weight: 670; }
 .explorer-toolbar .icon-button { color: var(--color-accent); }
-.library-list:focus-visible { outline: 2px solid var(--color-accent); outline-offset: -2px; }
-
-.folder-entry {
-  flex: none;
-  min-height: 40px;
-  padding-inline: 10px;
-  font-size: 13px;
-  font-weight: 650;
-}
-
-.folder-entry svg { flex-shrink: 0; color: var(--color-accent); }
-.folder-entry svg:last-child { color: var(--color-muted); }
 
 .folder-menu {
   position: fixed;
   z-index: 30;
-  width: 170px;
+  width: 190px;
   padding: 4px;
   border: 1px solid var(--edge);
   border-radius: 8px;

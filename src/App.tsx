@@ -13,6 +13,7 @@ import AlbumControls from './AlbumControls'
 import { ProjectItemEditor } from './ImageEditor'
 import LibraryExplorer from './LibraryExplorer'
 import { listFolders, moveFiles, type LibraryFolder } from './libraryFolders'
+import LibraryWorkspace from './LibraryWorkspace'
 import {
   filterLibrary, initialFilters, libraryLabels, LibraryFilterControls, MediaOrganization, type LibraryFilters,
 } from './MediaOrganization'
@@ -57,24 +58,25 @@ function LibraryEntry({ item, version, selected, onSelect }: {
   const thumbnail = version.thumbnailUrl ?? item.versions[0].thumbnailUrl
   return (
     <button
-      className={`library-entry ${selected ? 'is-selected' : ''}`}
+      className={`library-card ${selected ? 'is-selected' : ''}`}
       type="button"
+      draggable
       onClick={onSelect}
       aria-current={selected || undefined}
       title={version.name}
     >
-      <span className="thumbnail">
+      <span className="library-card-art">
         {thumbnail
-          ? <img src={thumbnail} alt="" loading="lazy" decoding="async" />
-          : <Icon size={19} aria-hidden="true" />}
+          ? <img src={thumbnail} alt="" loading="lazy" decoding="async" draggable={false} />
+          : <Icon size={32} aria-hidden="true" />}
       </span>
-      <span className="min-w-0 flex-1">
-        <span className="block truncate text-[13px] font-semibold">{version.name}</span>
-        <span className="mt-1 block text-[11px] text-muted">
-          {formatType(version.extension)} · {formatSize(version.size)}
+      <span className="library-card-info">
+        <span className="block truncate">{version.name}</span>
+        <span className="library-card-meta">
+          <span>{formatType(version.extension)} · {formatSize(version.size)}</span>
+          {item.tags.length > 0 && <Tag size={13} className="shrink-0 text-accent" aria-label="Tagged" />}
         </span>
       </span>
-      {item.tags.length > 0 && <Tag size={13} className="shrink-0 text-accent" aria-label="Tagged" />}
     </button>
   )
 }
@@ -222,9 +224,12 @@ export default function App() {
   const editButton = useRef<HTMLButtonElement>(null)
   const restoreEditFocus = useRef(false)
   const folderInput = useRef<HTMLInputElement>(null)
+  const libraryPreviewTitle = useRef<HTMLHeadingElement>(null)
+  const activeLibraryFolder = useRef<string | null>(null)
   const importMenu = useRef<HTMLDetailsElement>(null)
   const dragDepth = useRef(0)
   const importing = useRef(false)
+  const movingLibraryFiles = useRef(false)
   const updatingLabels = useRef(false)
   const mutatingProject = useRef(false)
   const activeProjectId = useRef<string | null>(null)
@@ -242,7 +247,7 @@ export default function App() {
   const currentItem = projectItems?.find((item) => item.id === selectedProjectId) ?? projectItems?.[0]
   const currentIndex = currentItem && projectItems ? projectItems.indexOf(currentItem) : -1
   const photoEditorOpen = editorItem?.kind === 'image'
-  const previewName = view === 'library' ? preview?.name : selectedEdit?.name ?? (currentItem?.title || currentItem?.name)
+  const projectPreviewName = selectedEdit?.name ?? (currentItem?.title || currentItem?.name)
   const projectId = project?.id
 
   useEffect(() => {
@@ -307,7 +312,7 @@ export default function App() {
   function viewOriginal(sourceId: string) {
     const item = items.find(({ versions }) => versions.some(({ id }) => id === sourceId))
     if (item) {
-      setFolderId(item.versions[0].folderId)
+      navigateFolder(item.versions[0].folderId)
       if (!filterLibrary([item], filters).length) updateFilters(initialFilters)
       setSelectedId(sourceId)
       const raw = item.versions[1]
@@ -325,22 +330,32 @@ export default function App() {
 
   function navigateFolder(id: string | null) {
     if (id === folderId) return
+    activeLibraryFolder.current = id
     setFolderId(id)
     setSelectedId(null)
   }
 
-  async function moveLibraryItem(itemId: string, destination: string | null) {
-    const item = items.find(({ id }) => id === itemId)
+  async function moveLibraryItem(itemId: string, destination: string | null, useChecked = false) {
+    const item = folderItems.find(({ id }) => id === itemId)
     if (!item) throw new Error('This file is no longer available.')
-    const ids = new Set(item.versions.map(({ id }) => id))
-    await moveFiles([...ids], destination)
-    setFiles((current) => current.map((file) => ids.has(file.id) ? { ...file, folderId: destination } : file))
-    setCheckedIds((current) => {
-      const next = new Set(current)
-      next.delete(itemId)
-      return next
-    })
-    toast.success(item.versions.length > 1 ? 'JPEG and RAW moved.' : 'File moved.')
+    if (movingLibraryFiles.current) throw new Error('A file move is already in progress.')
+    const moving = useChecked && bulkMode && checkedIds.has(itemId)
+      ? folderItems.filter(({ id }) => checkedIds.has(id)) : [item]
+    const ids = new Set(moving.flatMap(({ versions }) => versions.map(({ id }) => id)))
+    movingLibraryFiles.current = true
+    try {
+      await moveFiles([...ids], destination)
+      setFiles((current) => current.map((file) => ids.has(file.id) ? { ...file, folderId: destination } : file))
+      setCheckedIds((current) => {
+        const next = new Set(current)
+        for (const { id } of moving) next.delete(id)
+        return next
+      })
+      toast.success(moving.length > 1 ? `${moving.length} files moved.`
+        : item.versions.length > 1 ? 'JPEG and RAW moved.' : 'File moved.')
+    } finally {
+      movingLibraryFiles.current = false
+    }
   }
 
   function showSavedItem(item: ProjectItem) {
@@ -376,9 +391,9 @@ export default function App() {
     setView('library')
   }
 
-  function addSelection() {
-    if (!project || !projectItems || !editItems.length) return
-    const ids = editItems.map((item) => displayedVersion(item, rawPreferences).id)
+  function addSelection(selection: LibraryItem[]) {
+    if (!project || !projectItems || !selection.length) return
+    const ids = selection.map((item) => displayedVersion(item, rawPreferences).id)
     void mutateProject(async () => {
       const result = await addProjectItems(project.id, ids)
       const firstNewItem = result.items.find((item) => !projectItems.some(({ id }) => item.id === id))
@@ -490,7 +505,7 @@ export default function App() {
             summary.duplicates += 1
           } else {
             summary.added += 1
-            if (!previewedNewItem) {
+            if (!previewedNewItem && item.folderId === activeLibraryFolder.current) {
               setSelectedId(item.id)
               previewedNewItem = true
             }
@@ -510,13 +525,13 @@ export default function App() {
     }
   }
 
-  function importFiles(files: File[]) {
+  function importFiles(files: File[], destination = folderId) {
     if (!files.length) return
     if (!importing.current) openLibrary()
     const supported = files.filter(isMediaFile)
     void importSources(async () => supported.map((file) => ({
       name: file.name,
-      copy: () => importMedia(file, folderId),
+      copy: () => importMedia(file, destination),
     })), files.length - supported.length)
   }
 
@@ -545,16 +560,21 @@ export default function App() {
     if (dragDepth.current === 0) setDragging(false)
   }
 
-  function dropFiles(event: DragEvent) {
-    event.preventDefault()
+  function importDroppedFiles(files: File[], destination = folderId) {
     dragDepth.current = 0
     setDragging(false)
-    importFiles(Array.from(event.dataTransfer.files))
+    importFiles(files, destination)
+  }
+
+  function dropFiles(event: DragEvent) {
+    if (!event.dataTransfer.types.includes('Files')) return
+    event.preventDefault()
+    importDroppedFiles(Array.from(event.dataTransfer.files))
   }
 
   const addToProjectButton = (
     <button className="button button-primary" type="button"
-      disabled={working || creatingProject || !project || !projectItems || !editItems.length} onClick={addSelection}>
+      disabled={working || creatingProject || !project || !projectItems || !editItems.length} onClick={() => addSelection(editItems)}>
       {working ? <LoaderCircle size={17} className="animate-spin" aria-hidden="true" />
         : <CopyPlus size={17} aria-hidden="true" />}
       {working ? 'Adding copies…' : editItems.length === 0 ? 'Add to project'
@@ -567,10 +587,52 @@ export default function App() {
       <span>Release to import</span>
     </div>
   )
+  const libraryPreview = (
+    <>
+      <div className="preview-head">
+        <div className="preview-name">
+          {preview?.kind === 'video' ? <Clapperboard size={17} aria-hidden="true" /> : <ImageIcon size={17} aria-hidden="true" />}
+          <h2 id="library-preview-title" ref={libraryPreviewTitle} className="truncate" tabIndex={-1}
+            title={preview?.name}>{preview?.name ?? 'Preview'}</h2>
+        </div>
+        {preview && pairedRaw && (
+          <div className="version-switch" role="group" aria-label="Preview version">
+            <button type="button" aria-pressed={preview.id !== pairedRaw.id}
+              onClick={() => chooseVersion(pairedRaw.id, false)}>JPEG</button>
+            <button type="button" aria-pressed={preview.id === pairedRaw.id}
+              onClick={() => chooseVersion(pairedRaw.id, true)}>RAW</button>
+          </div>
+        )}
+      </div>
+      <div className="preview-stage">
+        {preview ? <MediaPreview key={preview.id} item={preview} /> : <p className="text-sm text-muted">Select a file to preview.</p>}
+        {dropOverlay}
+      </div>
+      {(preview || bulkMode) && (
+        <section className="inspector-section" aria-label="Library selection">
+          <h2>{bulkMode ? 'Selection' : 'File details'}</h2>
+          {bulkMode ? <p className="text-sm text-muted">{editItems.length} selected</p> : preview && (
+            <dl className="file-details">
+              <div><dt>Format</dt><dd>{formatType(preview.extension)}</dd></div>
+              <div><dt>Size</dt><dd>{formatSize(preview.size)}</dd></div>
+            </dl>
+          )}
+          {!bulkMode && preview && addToProjectButton}
+          {!project && <p className="text-xs text-muted">Select or create a project first.</p>}
+          {projectError && <p className="text-xs text-muted">Open Project to retry loading project media.</p>}
+        </section>
+      )}
+      {(selected || bulkMode) && (
+        <MediaOrganization key={bulkMode ? 'bulk' : selected?.id} items={editItems} labels={labels} bulk={bulkMode}
+          disabled={loading || savingLabels} onChange={editLabels} />
+      )}
+    </>
+  )
 
   return (
     <div
-      className={photoEditorOpen ? 'workspace workspace--editing-photo' : 'workspace'}
+      className={view === 'library' ? 'workspace workspace--library'
+        : photoEditorOpen ? 'workspace workspace--editing-photo' : 'workspace'}
       onDragEnter={dragEnter}
       onDragLeave={dragLeave}
       onDragOver={(event) => {
@@ -638,81 +700,94 @@ export default function App() {
         </div>
       </header>
 
-      <aside className="sidebar" aria-labelledby="library-title" hidden={view !== 'library'}>
-        <div className="sidebar-head">
-          <h2 id="library-title">Media library</h2>
-          <span className="item-count" aria-label={`${visibleItems.length} of ${folderItems.length} files`}>
-            {visibleItems.length === folderItems.length ? folderItems.length : `${visibleItems.length} / ${folderItems.length}`}
-          </span>
-          {(folderItems.length > 0 || bulkMode) && (
-            <button type="button" className="library-action ml-auto" aria-pressed={bulkMode} onClick={() => {
-              setBulkMode(!bulkMode)
-              setCheckedIds(new Set())
-            }}>
-              <ListChecks size={15} aria-hidden="true" />
-              {bulkMode ? 'Done' : 'Select'}
-            </button>
-          )}
-        </div>
-        {items.length > 0 && <LibraryFilterControls filters={filters} labels={labels} onChange={updateFilters} />}
-        {bulkMode && visibleItems.length > 0 && (
-          <button type="button" className="library-action select-visible" onClick={() => {
-            setCheckedIds((current) => {
-              const next = new Set(current)
-              for (const { id } of visibleItems) {
-                if (allVisibleChecked) next.delete(id)
-                else next.add(id)
-              }
-              return next
-            })
-          }}>
-            {allVisibleChecked ? 'Clear visible selection' : 'Select all visible'}
-          </button>
-        )}
-        {view === 'library' && <LibraryExplorer folders={folders} folderId={folderId} ready={!loading && !failedToLoad}
-          onNavigate={navigateFolder} onMove={moveLibraryItem} onCreated={(folder) => {
-            setFolders((current) => [...current, folder].sort((a, b) => a.name.localeCompare(b.name)))
-          }}>
-          {loading && folderItems.length === 0 && <p className="sidebar-message" role="status">Loading…</p>}
-          {failedToLoad && (
-            <div className="sidebar-message" role="alert">
-              <p>Couldn’t load the library.</p>
-              <button className="mt-2 text-accent hover:underline" type="button" disabled={savingLabels} onClick={() => {
-                setFailedToLoad(false)
-                setLoading(true)
-                setLoadAttempt((attempt) => attempt + 1)
-              }}>Try again</button>
+      {view === 'library' && (
+        <LibraryWorkspace preview={libraryPreview}>
+          <main className="library-browser" aria-labelledby="library-title" data-import-drag={dragging || undefined}>
+            <div className="sidebar-head library-browser-head">
+              <h2 id="library-title">Media library</h2>
+              <span className="item-count" aria-label={`${visibleItems.length} of ${folderItems.length} files`}>
+                {visibleItems.length === folderItems.length ? folderItems.length : `${visibleItems.length} / ${folderItems.length}`}
+              </span>
+              {(folderItems.length > 0 || bulkMode) && (
+                <button type="button" className="library-action ml-auto" aria-pressed={bulkMode} onClick={() => {
+                  setBulkMode(!bulkMode)
+                  setCheckedIds(new Set())
+                }}>
+                  <ListChecks size={15} aria-hidden="true" />
+                  {bulkMode ? 'Done' : 'Select'}
+                </button>
+              )}
             </div>
-          )}
-          {!loading && !failedToLoad && folderItems.length === 0 && !hasSubfolders && (
-            <p className="sidebar-message">This folder is empty.</p>
-          )}
-          {folderItems.length > 0 && visibleItems.length === 0 && (
-            <div className="sidebar-message">
-              <p>No files match these filters.</p>
-              <button className="mt-2 text-accent hover:underline" type="button"
-                onClick={() => updateFilters(initialFilters)}>Clear filters</button>
-            </div>
-          )}
-          {visibleItems.map((item) => {
-            const version = displayedVersion(item, rawPreferences)
-            return (
-              <div key={item.id} className="library-row" data-library-item={item.id}>
-                {bulkMode && (
-                  <input className="library-checkbox" type="checkbox" checked={checkedIds.has(item.id)}
-                    aria-label={`Select ${version.name}`} onChange={(event) => toggleChecked(item.id, event.currentTarget.checked)} />
-                )}
-                <LibraryEntry item={item} version={version} selected={item.id === selected?.id}
-                  onSelect={() => setSelectedId(item.id)} />
-              </div>
-            )
-          })}
-        </LibraryExplorer>}
-        {bulkMode && project && (visibleItems.length > 0 || editItems.length > 0) && (
-          <div className="library-submit">{addToProjectButton}</div>
-        )}
-        <ImportNotice progress={progress} result={result} onDismiss={() => setResult(null)} />
-      </aside>
+            {items.length > 0 && <LibraryFilterControls filters={filters} labels={labels} onChange={updateFilters} />}
+            {bulkMode && visibleItems.length > 0 && (
+              <button type="button" className="library-action select-visible" onClick={() => {
+                setCheckedIds((current) => {
+                  const next = new Set(current)
+                  for (const { id } of visibleItems) {
+                    if (allVisibleChecked) next.delete(id)
+                    else next.add(id)
+                  }
+                  return next
+                })
+              }}>
+                {allVisibleChecked ? 'Clear visible selection' : 'Select all visible'}
+              </button>
+            )}
+            <LibraryExplorer folders={folders} folderId={folderId} ready={!loading && !failedToLoad} importing={Boolean(progress)}
+              onNavigate={navigateFolder} onMove={moveLibraryItem} onDropImport={importDroppedFiles}
+              onPreview={(id) => {
+                setSelectedId(id)
+                libraryPreviewTitle.current?.focus()
+              }}
+              onAdd={project && projectItems && !working && !creatingProject ? (id) => {
+                const item = folderItems.find((item) => item.id === id)
+                if (item) addSelection([item])
+              } : undefined}
+              onCreated={(folder) => {
+                setFolders((current) => [...current, folder].sort((a, b) => a.name.localeCompare(b.name)))
+              }}>
+              {loading && folderItems.length === 0 && <p className="sidebar-message" role="status">Loading…</p>}
+              {failedToLoad && (
+                <div className="sidebar-message" role="alert">
+                  <p>Couldn’t load the library.</p>
+                  <button className="mt-2 text-accent hover:underline" type="button" disabled={savingLabels} onClick={() => {
+                    setFailedToLoad(false)
+                    setLoading(true)
+                    setLoadAttempt((attempt) => attempt + 1)
+                  }}>Try again</button>
+                </div>
+              )}
+              {!loading && !failedToLoad && folderItems.length === 0 && !hasSubfolders && (
+                <p className="sidebar-message">This folder is empty.</p>
+              )}
+              {folderItems.length > 0 && visibleItems.length === 0 && (
+                <div className="sidebar-message">
+                  <p>No files match these filters.</p>
+                  <button className="mt-2 text-accent hover:underline" type="button"
+                    onClick={() => updateFilters(initialFilters)}>Clear filters</button>
+                </div>
+              )}
+              {visibleItems.map((item) => {
+                const version = displayedVersion(item, rawPreferences)
+                return (
+                  <div key={item.id} className="library-card-wrap" data-library-item={item.id}>
+                    {bulkMode && (
+                      <input className="library-checkbox" type="checkbox" checked={checkedIds.has(item.id)}
+                        aria-label={`Select ${version.name}`} onChange={(event) => toggleChecked(item.id, event.currentTarget.checked)} />
+                    )}
+                    <LibraryEntry item={item} version={version} selected={item.id === selected?.id}
+                      onSelect={() => setSelectedId(item.id)} />
+                  </div>
+                )
+              })}
+            </LibraryExplorer>
+            {bulkMode && project && (visibleItems.length > 0 || editItems.length > 0) && (
+              <div className="library-submit">{addToProjectButton}</div>
+            )}
+            <ImportNotice progress={progress} result={result} onDismiss={() => setResult(null)} />
+          </main>
+        </LibraryWorkspace>
+      )}
 
       <aside className="sidebar project-sidebar" aria-labelledby="project-media-title" hidden={view !== 'project'}>
         <div className="sidebar-head project-sidebar-head">
@@ -758,30 +833,14 @@ export default function App() {
         </div>
       </aside>
 
-      <main className="preview" hidden={photoEditorOpen}>
+      <main className="preview" hidden={view !== 'project' || photoEditorOpen}>
         <div className="preview-head">
           <div className="preview-name">
-            {view === 'project' ? <PanelsTopLeft size={17} aria-hidden="true" /> : <ImageIcon size={17} aria-hidden="true" />}
-            <h2 className="truncate" title={previewName}>{previewName ?? (view === 'project' ? 'Project workspace' : 'Preview')}</h2>
+            <PanelsTopLeft size={17} aria-hidden="true" />
+            <h2 className="truncate" title={projectPreviewName}>{projectPreviewName ?? 'Project workspace'}</h2>
           </div>
-          {view === 'library' && preview && pairedRaw && (
-            <div className="version-switch" role="group" aria-label="Preview version">
-              <button type="button" aria-pressed={preview.id !== pairedRaw.id}
-                onClick={() => chooseVersion(pairedRaw.id, false)}>JPEG</button>
-              <button type="button" aria-pressed={preview.id === pairedRaw.id}
-                onClick={() => chooseVersion(pairedRaw.id, true)}>RAW</button>
-            </div>
-          )}
         </div>
         <div className="preview-stage">
-          {view === 'library' && (preview ? <MediaPreview key={preview.id} item={preview} />
-            : folderItems.length > 0 ? <StudioEmpty title="No matching files" />
-            : hasSubfolders ? <StudioEmpty title="Open a folder to browse files" icon={FolderOpen} />
-            : <StudioEmpty title={folderId === null ? 'Bring your photos and videos in' : 'This folder is empty'}
-              description="Drop files here or choose them from your device.">
-              <button className="button button-primary" type="button" disabled={Boolean(progress)}
-                onClick={() => fileInput.current?.click()}><Plus size={17} aria-hidden="true" /> Import files</button>
-            </StudioEmpty>)}
           {view === 'project' && (selectedEdit ? <MediaPreview key={selectedEdit.id} item={{ ...selectedEdit, kind: 'image' }} />
             : currentItem ? <MediaPreview key={currentItem.previewUrl} item={currentItem} />
             : projectError ? <StudioEmpty title="Project media unavailable" />
@@ -792,33 +851,13 @@ export default function App() {
               </button>
             </StudioEmpty> : <StudioEmpty title="Start a project" icon={PanelsTopLeft}
               description="Create or select a project to edit copies and build an album." />)}
-          {dropOverlay}
+          {view === 'project' && dropOverlay}
         </div>
       </main>
 
-      <aside className="inspector" aria-label="Workspace controls" hidden={photoEditorOpen}>
+      <aside className="inspector" aria-label="Workspace controls" hidden={view !== 'project' || photoEditorOpen}>
         {project && view === 'project' && <ProjectEditPicker key={project.id} project={project} selected={selectedEdit}
           onSelect={setSelectedEdit} />}
-        {view === 'library' && (
-          <>
-            <section className="inspector-section" aria-label="Library selection">
-              <h2>{bulkMode ? 'Selection' : 'File details'}</h2>
-              {bulkMode ? <p className="text-sm text-muted">{editItems.length} selected</p> : preview ? (
-                <dl className="file-details">
-                  <div><dt>Format</dt><dd>{formatType(preview.extension)}</dd></div>
-                  <div><dt>Size</dt><dd>{formatSize(preview.size)}</dd></div>
-                </dl>
-              ) : <p className="text-sm text-muted">Select a photo or video to see its details.</p>}
-              {!bulkMode && preview && addToProjectButton}
-              {(preview || bulkMode) && !project && <p className="text-xs text-muted">Select or create a project first.</p>}
-              {projectError && <p className="text-xs text-muted">Open Project to retry loading project media.</p>}
-            </section>
-            {(selected || bulkMode) && (
-              <MediaOrganization key={bulkMode ? 'bulk' : selected?.id} items={editItems} labels={labels} bulk={bulkMode}
-                disabled={loading || savingLabels} onChange={editLabels} />
-            )}
-          </>
-        )}
         {view === 'project' && selectedEdit && (
           <section className="inspector-section">
             <h2>Saved edit</h2>

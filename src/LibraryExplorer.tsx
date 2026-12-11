@@ -1,9 +1,10 @@
 import {
-  LuChevronRight as ChevronRight, LuFolder as Folder, LuFolderInput as FolderInput,
-  LuFolderPlus as FolderPlus,
+  LuChevronRight as ChevronRight, LuCopyPlus as CopyPlus, LuEye as Eye, LuFolder as Folder,
+  LuFolderInput as FolderInput, LuFolderPlus as FolderPlus,
 } from 'react-icons/lu'
-import { useEffect, useLayoutEffect, useRef, useState, type FormEvent, type MouseEvent, type ReactNode } from 'react'
+import { useEffect, useLayoutEffect, useRef, useState, type DragEvent, type FormEvent, type MouseEvent, type ReactNode } from 'react'
 import { createPortal } from 'react-dom'
+import { toast } from 'react-toastify'
 import { createFolder, type LibraryFolder } from './libraryFolders'
 
 type FolderAction =
@@ -90,19 +91,27 @@ function FolderDialog({ action, folderId, byId, onSubmit, onClose }: {
   )
 }
 
-export default function LibraryExplorer({ folders, folderId, ready, children, onNavigate, onCreated, onMove }: {
+export default function LibraryExplorer({
+  folders, folderId, ready, importing, children, onNavigate, onCreated, onMove, onDropImport, onPreview, onAdd,
+}: {
   folders: LibraryFolder[]
   folderId: string | null
   ready: boolean
+  importing: boolean
   children: ReactNode
   onNavigate: (id: string | null) => void
   onCreated: (folder: LibraryFolder) => void
-  onMove: (itemId: string, folderId: string | null) => Promise<void>
+  onMove: (itemId: string, folderId: string | null, useChecked?: boolean) => Promise<void>
+  onDropImport: (files: File[], folderId: string | null) => void
+  onPreview: (itemId: string) => void
+  onAdd?: (itemId: string) => void
 }) {
   const list = useRef<HTMLDivElement>(null)
   const path = useRef<HTMLElement>(null)
   const menuElement = useRef<HTMLDivElement>(null)
   const opener = useRef<HTMLElement | null>(null)
+  const draggedItem = useRef<string | null>(null)
+  const [dropFolder, setDropFolder] = useState<string | null>(null)
   const [menu, setMenu] = useState<{ x: number; y: number; parentId: string | null; itemId?: string } | null>(null)
   const [action, setAction] = useState<FolderAction | null>(null)
   const byId = new Map(folders.map((folder) => [folder.id, folder]))
@@ -166,19 +175,70 @@ export default function LibraryExplorer({ folders, folderId, ready, children, on
   function navigate(id: string | null) {
     if (id === folderId) return
     onNavigate(id)
+    if (list.current) list.current.scrollTop = 0
     list.current?.focus({ preventScroll: true })
+  }
+
+  function startDrag(event: DragEvent<HTMLDivElement>) {
+    if (!(event.target instanceof Element)) return
+    const item = event.target.closest<HTMLElement>('[data-library-item]')
+    if (!ready || !item?.dataset.libraryItem) return
+    draggedItem.current = item.dataset.libraryItem
+    setMenu(null)
+    event.dataTransfer.effectAllowed = 'move'
+    event.dataTransfer.setData('application/x-fotofix-media', item.dataset.libraryItem)
+  }
+
+  function endDrag() {
+    draggedItem.current = null
+    setDropFolder(null)
+  }
+
+  function dropTarget(id: string | null) {
+    return {
+      'data-drop-active': dropFolder === (id ?? '') || undefined,
+      onDragOver: (event: DragEvent<HTMLButtonElement>) => {
+        const moving = draggedItem.current !== null
+        const importingFiles = event.dataTransfer.types.includes('Files')
+        if (!ready || !(moving ? id !== folderId : importingFiles && !importing)) return
+        event.preventDefault()
+        event.stopPropagation()
+        event.dataTransfer.dropEffect = moving ? 'move' : 'copy'
+        setDropFolder(id ?? '')
+      },
+      onDragLeave: (event: DragEvent<HTMLButtonElement>) => {
+        if (event.relatedTarget instanceof Node && event.currentTarget.contains(event.relatedTarget)) return
+        setDropFolder(null)
+      },
+      onDrop: (event: DragEvent<HTMLButtonElement>) => {
+        const source = draggedItem.current
+        endDrag()
+        if (!ready) return
+        if (source && id !== folderId) {
+          event.preventDefault()
+          event.stopPropagation()
+          void onMove(source, id, true).catch((error: unknown) => {
+            toast.error(error instanceof Error ? error.message : 'Could not move the files.')
+          })
+        } else if (event.dataTransfer.types.includes('Files')) {
+          event.preventDefault()
+          event.stopPropagation()
+          onDropImport(Array.from(event.dataTransfer.files), id)
+        }
+      },
+    }
   }
 
   return (
     <>
       <div className="explorer-toolbar">
         <nav className="folder-path" ref={path} aria-label="Library path">
-          <button type="button" title="Library" aria-current={folderId === null ? 'page' : undefined}
+          <button type="button" title="Library" aria-current={folderId === null ? 'page' : undefined} {...dropTarget(null)}
             onClick={() => navigate(null)}>Library</button>
           {trail.map(({ id, name }) => (
             <span key={id}>
               <ChevronRight size={12} aria-hidden="true" />
-              <button type="button" title={name} aria-current={id === folderId ? 'page' : undefined}
+              <button type="button" title={name} aria-current={id === folderId ? 'page' : undefined} {...dropTarget(id)}
                 onClick={() => navigate(id)}>{name}</button>
             </span>
           ))}
@@ -189,20 +249,21 @@ export default function LibraryExplorer({ folders, folderId, ready, children, on
             begin({ kind: 'create', parentId: folderId })
           }}><FolderPlus size={17} aria-hidden="true" /></button>
       </div>
-      <div className="library-list" ref={list} tabIndex={0} role="region" aria-label="Folder contents"
-        onContextMenu={openMenu}>
-        {subfolders.map(({ id, name }) => (
-          <button key={id} type="button" className="library-entry folder-entry" data-folder-id={id} title={name}
-            onClick={() => navigate(id)}>
-            <Folder size={19} aria-hidden="true" />
-            <span className="truncate">{name}</span>
-            <ChevronRight size={14} className="ml-auto" aria-hidden="true" />
-          </button>
-        ))}
-        {children}
+      <div className="library-grid-scroll" ref={list} tabIndex={0} role="region" aria-label="Folder contents"
+        onContextMenu={openMenu} onDragStart={startDrag} onDragEnd={endDrag}>
+        <div className="library-grid">
+          {subfolders.map(({ id, name }) => (
+            <button key={id} type="button" className="library-card folder-card" data-folder-id={id} title={name}
+              {...dropTarget(id)} onClick={() => navigate(id)}>
+              <span className="library-card-art"><Folder size={38} strokeWidth={1.5} aria-hidden="true" /></span>
+              <span className="library-card-info truncate">{name}</span>
+            </button>
+          ))}
+          {children}
+        </div>
       </div>
       {menu && createPortal(
-        <div className="folder-menu" ref={menuElement} role="menu" aria-label="Folder actions"
+        <div className="folder-menu" ref={menuElement} role="menu" aria-label={menuItemId ? 'File actions' : 'Folder actions'}
           onBlur={(event) => { if (!event.currentTarget.contains(event.relatedTarget)) setMenu(null) }}
           onKeyDown={(event) => {
             if (event.key === 'Escape') {
@@ -212,18 +273,35 @@ export default function LibraryExplorer({ folders, folderId, ready, children, on
             }
             if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
               event.preventDefault()
-              const buttons = Array.from(event.currentTarget.querySelectorAll('button'))
+              const buttons = Array.from(event.currentTarget.querySelectorAll<HTMLButtonElement>('button:not(:disabled)'))
               const direction = event.key === 'ArrowDown' ? 1 : -1
               const current = buttons.findIndex((button) => button === document.activeElement)
               buttons[(current + direction + buttons.length) % buttons.length]?.focus()
             }
           }}>
-          <button type="button" role="menuitem" onClick={() => begin({ kind: 'create', parentId: menu.parentId })}>
-            <FolderPlus size={16} aria-hidden="true" /> New folder
-          </button>
-          {menuItemId && folders.length > 0 && (
-            <button type="button" role="menuitem" onClick={() => begin({ kind: 'move', itemId: menuItemId })}>
-              <FolderInput size={16} aria-hidden="true" /> Move to folder
+          {menuItemId ? (
+            <>
+              <button type="button" role="menuitem" onClick={() => {
+                setMenu(null)
+                onPreview(menuItemId)
+              }}>
+                <Eye size={16} aria-hidden="true" /> Preview
+              </button>
+              {folders.length > 0 && (
+                <button type="button" role="menuitem" onClick={() => begin({ kind: 'move', itemId: menuItemId })}>
+                  <FolderInput size={16} aria-hidden="true" /> Move to folder
+                </button>
+              )}
+              {onAdd && <button type="button" role="menuitem" onClick={() => {
+                setMenu(null)
+                onAdd(menuItemId)
+              }}>
+                <CopyPlus size={16} aria-hidden="true" /> Add copy to project
+              </button>}
+            </>
+          ) : (
+            <button type="button" role="menuitem" onClick={() => begin({ kind: 'create', parentId: menu.parentId })}>
+              <FolderPlus size={16} aria-hidden="true" /> New folder
             </button>
           )}
         </div>, document.body,

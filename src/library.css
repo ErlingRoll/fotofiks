@@ -1,0 +1,147 @@
+.library-workspace {
+  display: grid;
+  grid-column: 1 / -1;
+  grid-row: 2;
+  grid-template-columns: minmax(0, 1fr) 9px var(--library-preview-width);
+  min-height: 0;
+  background: var(--surface);
+}
+
+.library-browser {
+  display: flex;
+  min-width: 0;
+  min-height: 0;
+  flex-direction: column;
+  container-type: inline-size;
+}
+
+.library-browser-head { padding-inline: 16px; }
+.library-browser .library-filters { padding-inline: 16px; }
+.library-browser .explorer-toolbar { padding-inline: 16px; }
+.library-browser .library-submit { display: flex; justify-content: flex-end; }
+.library-browser .library-submit .button { width: auto; }
+.library-browser .sidebar-message { grid-column: 1 / -1; }
+
+@container (min-width: 490px) {
+  .library-browser .library-filters { grid-template-columns: minmax(180px, 340px) minmax(210px, 320px); }
+}
+
+.library-grid-scroll {
+  min-height: 0;
+  flex: 1;
+  overflow: auto;
+  background: #11111a;
+  scrollbar-gutter: stable;
+}
+
+.library-grid-scroll:focus-visible { outline: 2px solid var(--color-accent); outline-offset: -2px; }
+.library-browser[data-import-drag] .library-grid-scroll { box-shadow: inset 0 0 0 2px var(--color-accent); }
+
+.library-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, 146px), 1fr));
+  align-items: stretch;
+  gap: 12px;
+  padding: 16px;
+}
+
+@container (max-width: 380px) {
+  .library-grid { grid-template-columns: repeat(auto-fill, minmax(min(100%, 124px), 1fr)); }
+}
+
+.library-card-wrap { position: relative; min-width: 0; }
+
+.library-card {
+  display: flex;
+  width: 100%;
+  height: 100%;
+  min-width: 0;
+  flex-direction: column;
+  overflow: hidden;
+  border: 1px solid var(--edge);
+  border-radius: 8px;
+  background: var(--surface);
+  text-align: left;
+}
+
+.library-card:hover { background: var(--raised); border-color: #625377; }
+.library-card.is-selected { border-color: #ab90d5; background: var(--tinted); }
+
+.library-card-art {
+  display: grid;
+  width: 100%;
+  aspect-ratio: 4 / 3;
+  place-items: center;
+  overflow: hidden;
+  background: var(--raised);
+  color: var(--color-muted);
+}
+
+.library-card-art img { display: block; width: 100%; height: 100%; min-height: 0; object-fit: cover; }
+.folder-card .library-card-art { background: #262134; color: var(--color-accent); }
+.library-card[data-drop-active], .folder-path button[data-drop-active] {
+  outline: 2px solid var(--color-accent);
+  outline-offset: -2px;
+  background: var(--tinted);
+}
+
+.library-card-info { display: block; width: 100%; padding: 8px; font-size: 12px; font-weight: 650; }
+.library-card-meta {
+  display: flex;
+  min-height: 17px;
+  justify-content: space-between;
+  gap: 4px;
+  margin-top: 3px;
+  color: var(--color-muted);
+  font-size: 11px;
+  font-weight: 400;
+}
+
+.library-card-wrap .library-checkbox {
+  position: absolute;
+  z-index: 1;
+  top: 8px;
+  left: 8px;
+  width: 20px;
+  height: 20px;
+  margin: 0;
+}
+
+.library-divider {
+  position: relative;
+  z-index: 1;
+  display: grid;
+  place-items: center;
+  border-inline: 1px solid var(--edge);
+  background: var(--surface);
+  cursor: col-resize;
+  touch-action: none;
+}
+
+.library-divider::after {
+  width: 3px;
+  height: 32px;
+  border-radius: 4px;
+  background: #615a72;
+  content: '';
+}
+
+.library-divider:is(:hover, :focus-visible) { background: var(--tinted); outline: none; }
+.library-divider:is(:hover, :focus-visible)::after { background: var(--color-accent); }
+
+.library-preview { min-width: 0; min-height: 0; overflow: auto; }
+.library-preview > .preview-head { position: sticky; z-index: 1; top: 0; padding-inline: 14px; }
+.library-preview .preview-stage { height: clamp(190px, var(--library-preview-width) * .75, 62vh); padding: 12px; }
+.library-preview .button { white-space: normal; }
+.library-preview .organization-form { display: grid; grid-template-columns: minmax(0, 1fr) auto; }
+.library-preview .organization-form .button { white-space: nowrap; }
+
+@media (max-width: 760px) {
+  .workspace.workspace--library { height: auto; min-height: 100dvh; grid-template: auto 1fr / minmax(0, 1fr); }
+  .library-workspace { grid-template-columns: minmax(0, 1fr); align-content: start; }
+  .library-browser { min-height: 360px; max-height: 73dvh; }
+  .library-divider { display: none; }
+  .library-preview { overflow: visible; border-top: 1px solid var(--edge); }
+  .library-preview .preview-stage { height: clamp(200px, 70vw, 380px); }
+  .library-grid { grid-template-columns: repeat(auto-fill, minmax(min(100%, 124px), 1fr)); gap: 8px; padding: 12px; }
+}
