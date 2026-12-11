@@ -18,7 +18,7 @@ python -m venv .venv
 npm run dev
 ```
 
-Open the URL printed by Vite, usually [http://127.0.0.1:5173](http://127.0.0.1:5173). React updates as you edit the frontend. Uvicorn reloads when Python files under `backend/` change, and Vite forwards API requests to it on port 8000. Press Ctrl+C to stop both.
+Open the URL printed by Vite, usually [http://127.0.0.1:5173](http://127.0.0.1:5173). React updates as you edit the frontend. Uvicorn reloads when Python files under `backend/` change, and Vite forwards API requests to the development backend on port 8001. Production uses port 8000. The development address is configured in `scripts/dev-server.json`. Press Ctrl+C to stop both development processes.
 
 Use React-Toastify for toast notifications. The app mounts its shared toast container in `src/main.tsx`.
 

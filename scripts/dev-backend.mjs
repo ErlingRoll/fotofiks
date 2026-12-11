@@ -1,6 +1,7 @@
 import { spawn } from 'node:child_process'
 import { existsSync } from 'node:fs'
 import { fileURLToPath } from 'node:url'
+import devServer from './dev-server.json' with { type: 'json' }
 
 const project = new URL('../', import.meta.url)
 const interpreter = process.platform === 'win32' ? 'Scripts/python.exe' : 'bin/python'
@@ -13,7 +14,7 @@ if (!existsSync(python)) {
 
 const backend = spawn(python, [
   '-m', 'uvicorn', 'backend.app:app',
-  '--host', '127.0.0.1', '--port', '8000',
+  '--host', devServer.host, '--port', String(devServer.backendPort),
   '--reload', '--reload-dir', 'backend',
 ], { cwd: project, stdio: 'inherit' })
 
