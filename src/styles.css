@@ -669,3 +669,14 @@ video.preview-media { width: auto; max-width: 100%; max-height: 100%; }
   .thumbnail { width: 31px; height: 31px; }
   .button { white-space: normal; }
 }
+
+.project-sidebar { container-type: inline-size; }
+.project-sidebar-head { flex-wrap: nowrap; }
+.project-sidebar-head h2 { min-width: 0; white-space: normal; }
+.project-sidebar-head .library-action { margin-left: auto; }
+
+@container (max-width: 205px) {
+  .project-sidebar-head { gap: 3px; padding-inline: 5px; }
+  .project-sidebar-head h2 { font-size: 12px; }
+  .project-add-label { display: none; }
+}
