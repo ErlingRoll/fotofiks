@@ -24,7 +24,7 @@
   grid-template:
     "head head" auto
     "stage controls" minmax(0, 1fr)
-    "footer footer" auto
+    "stage footer" auto
     / minmax(0, 1fr) 310px;
   height: 100%;
 }
@@ -453,13 +453,14 @@ button.ff-editor-photo-badge:active { cursor: grabbing; }
   flex-wrap: wrap;
   justify-content: end;
   border-top: 1px solid #393449;
+  border-left: 1px solid #393449;
 }
 
 .ff-editor-save-error {
-  max-width: 100%;
-  margin-right: auto;
+  flex-basis: 100%;
   color: #ffb7bd;
   font-size: 13px;
+  overflow-wrap: anywhere;
 }
 
 .ff-editor-sr-only {
@@ -494,6 +495,10 @@ button.ff-editor-photo-badge:active { cursor: grabbing; }
 
   .ff-editor-controls {
     border-top: 1px solid #393449;
+    border-left: 0;
+  }
+
+  .ff-editor-footer {
     border-left: 0;
   }
 
