@@ -684,12 +684,12 @@ export default function App() {
         <ImportNotice progress={progress} result={result} onDismiss={() => setResult(null)} />
       </aside>
 
-      <aside className="sidebar" aria-labelledby="project-media-title" hidden={view !== 'project'}>
-        <div className="sidebar-head flex-wrap">
+      <aside className="sidebar project-sidebar" aria-labelledby="project-media-title" hidden={view !== 'project'}>
+        <div className="sidebar-head project-sidebar-head">
           <h2 id="project-media-title">Project media</h2>
           {projectItems && <span className="item-count" aria-label={`${projectItems.length} items`}>{projectItems.length}</span>}
-          <button className="library-action ml-auto" type="button" onClick={chooseProjectMedia}>
-            <Plus size={15} aria-hidden="true" /> Add media
+          <button className="library-action" type="button" aria-label="Add media" title="Add media" onClick={chooseProjectMedia}>
+            <Plus size={15} aria-hidden="true" /> <span className="project-add-label">Add</span>
           </button>
         </div>
         <div className="library-list">
