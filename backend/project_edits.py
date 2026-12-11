@@ -17,6 +17,11 @@ CROP_RATIOS = {"original": None, "square": (1, 1), "landscape": (3, 2), "portrai
 ROTATIONS = {90: Image.Transpose.ROTATE_270, 180: Image.Transpose.ROTATE_180, 270: Image.Transpose.ROTATE_90}
 ADJUSTMENTS = {"brightness": ImageEnhance.Brightness, "contrast": ImageEnhance.Contrast,
                "saturation": ImageEnhance.Color}
+PRESETS = frozenset(("original", "clean", "golden", "film", "noir", "vivid", "custom"))
+DEFAULT_ADJUSTMENTS = {
+    "brightness": 0, "contrast": 0, "saturation": 0, "warmth": 0,
+    "rotation": 0, "flip": False, "crop": "original", "preset": "original",
+}
 
 
 async def read_payload(request: Request) -> dict:
@@ -82,8 +87,8 @@ def read_adjustments(body: dict) -> dict:
     settings = body.get("adjustments")
     if not isinstance(settings, dict):
         raise HTTPException(400, "Invalid image adjustments.")
-    for key in ADJUSTMENTS:
-        value = settings.get(key)
+    for key in (*ADJUSTMENTS, "warmth"):
+        value = settings.get(key, 0 if key == "warmth" else None)
         if type(value) is not int or not -100 <= value <= 100:
             raise HTTPException(400, "Adjustments must be whole numbers between -100 and 100.")
     rotation = settings.get("rotation")
@@ -91,7 +96,10 @@ def read_adjustments(body: dict) -> dict:
     if (type(rotation) is not int or rotation not in (0, 90, 180, 270)
             or not isinstance(settings.get("flip"), bool) or not isinstance(crop, str) or crop not in CROP_RATIOS):
         raise HTTPException(400, "Invalid rotation, flip, or crop.")
-    return settings
+    preset = settings.get("preset", "custom")
+    if not isinstance(preset, str) or preset not in PRESETS:
+        raise HTTPException(400, "Choose an available look.")
+    return {key: settings.get(key, default) for key, default in DEFAULT_ADJUSTMENTS.items()} | {"preset": preset}
 
 
 def to_rgb(image: Image.Image) -> Image.Image:
@@ -116,7 +124,7 @@ def to_rgb(image: Image.Image) -> Image.Image:
 
 
 def load_image(source: Path) -> Image.Image:
-    if source.suffix == ".arw":
+    if source.suffix.lower() == ".arw":
         import rawpy
 
         try:
@@ -126,6 +134,16 @@ def load_image(source: Path) -> Image.Image:
             raise ValueError("Could not decode this RAW image.") from error
     with Image.open(source) as image:
         return to_rgb(ImageOps.exif_transpose(image))
+
+
+def warmth_offsets(warmth: int) -> tuple[int, int]:
+    return round(warmth * 0.34), round(warmth * -0.44)
+
+
+def apply_warmth(image: Image.Image, warmth: int) -> Image.Image:
+    red, blue = warmth_offsets(warmth)
+    offsets = (red, 0, blue, 0) if image.mode == "RGBA" else (red, 0, blue)
+    return image.point([max(0, min(255, value + offset)) for offset in offsets for value in range(256)])
 
 
 def render(source: Path, settings: dict, preview: bool = False) -> Image.Image:
@@ -151,8 +169,34 @@ def render(source: Path, settings: dict, preview: bool = False) -> Image.Image:
     for key, enhance in ADJUSTMENTS.items():
         if settings[key]:
             image = enhance(image).enhance(1 + settings[key] / 100)
+    if warmth := settings.get("warmth", 0):
+        image = apply_warmth(image, warmth)
     image.info.clear()
     return image
+
+
+def video_filter(settings: dict) -> str:
+    filters = []
+    orientation = {90: "transpose=clock", 180: "hflip,vflip", 270: "transpose=cclock"}
+    if settings["rotation"]:
+        filters.append(orientation[settings["rotation"]])
+    if settings["flip"]:
+        filters.append("hflip")
+    if ratio := CROP_RATIOS[settings["crop"]]:
+        width, height = ratio
+        filters.append(f"crop=w='min(iw,ih*{width}/{height})':h='min(ih,iw*{height}/{width})'")
+
+    if any(settings[key] for key in ADJUSTMENTS):
+        brightness = settings["brightness"] * 0.0065
+        contrast = 1 + settings["contrast"] / 100
+        saturation = 1 + settings["saturation"] / 100
+        filters.append(f"eq=brightness={brightness:.4f}:contrast={contrast:.2f}:saturation={saturation:.2f}")
+        if settings["saturation"] == -100:
+            filters.append("hue=s=0")
+    if warmth := settings.get("warmth", 0):
+        red, blue = warmth_offsets(warmth)
+        filters.append(f"lutrgb=r='clipval{red:+d}':b='clipval{blue:+d}'")
+    return ",".join(filters)
 
 
 def save_edit(project: Path, item: dict, source: Path, settings: dict) -> dict:

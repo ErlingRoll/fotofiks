@@ -1,0 +1,436 @@
+.ff-editor {
+  position: fixed;
+  inset: 0;
+  width: min(1080px, calc(100% - 32px));
+  height: min(720px, calc(100% - 32px));
+  max-width: none;
+  max-height: none;
+  margin: auto;
+  overflow: hidden;
+  border: 1px solid #393449;
+  border-radius: 18px;
+  background: #1b1825;
+  color: #f5f1fc;
+  box-shadow: 0 24px 90px #09070dbc;
+}
+
+.ff-editor::backdrop {
+  background: #090811ce;
+  backdrop-filter: blur(6px);
+}
+
+.ff-editor-layout {
+  display: grid;
+  grid-template:
+    "head head" auto
+    "stage controls" minmax(0, 1fr)
+    "footer footer" auto
+    / minmax(0, 1fr) 310px;
+  height: 100%;
+}
+
+.ff-editor-head,
+.ff-editor-footer {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 12px 20px;
+  background: #1e1a2a;
+}
+
+.ff-editor-head {
+  grid-area: head;
+  justify-content: space-between;
+  border-bottom: 1px solid #393449;
+}
+
+.ff-editor-head div {
+  min-width: 0;
+}
+
+.ff-editor-head h2 {
+  font-size: 19px;
+  font-weight: 660;
+  letter-spacing: -0.024em;
+}
+
+.ff-editor-head p {
+  overflow: hidden;
+  color: #bcb5d0;
+  font-size: 12px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.ff-editor-close {
+  display: grid;
+  width: 36px;
+  height: 36px;
+  flex: 0 0 auto;
+  place-items: center;
+  border-radius: 8px;
+  color: #d6cde6;
+}
+
+.ff-editor-close:hover:enabled {
+  background: #332d43;
+}
+
+.ff-editor-stage {
+  display: flex;
+  grid-area: stage;
+  min-width: 0;
+  min-height: 0;
+  flex-direction: column;
+  gap: 9px;
+  padding: clamp(10px, 2.5vw, 26px);
+  background: radial-gradient(ellipse at center, #231d2e 5%, #100e17 78%);
+}
+
+.ff-editor-figure {
+  display: grid;
+  grid-template-rows: minmax(0, 1fr) auto;
+  min-height: 0;
+  flex: 1;
+}
+
+.ff-editor-preview {
+  position: relative;
+  display: grid;
+  min-width: 0;
+  min-height: 0;
+  place-items: center;
+  color: #c4bed3;
+  font-size: 13px;
+  text-align: center;
+}
+
+.ff-editor-preview img,
+.ff-editor-preview video {
+  width: 100%;
+  height: 100%;
+  min-height: 0;
+  object-fit: contain;
+}
+
+.ff-editor-preview img {
+  filter: drop-shadow(0 10px 20px #0b091560);
+}
+
+.ff-editor-status {
+  position: absolute;
+  bottom: 8px;
+  max-width: calc(100% - 16px);
+  padding: 6px 10px;
+  border: 1px solid #464056;
+  border-radius: 8px;
+  background: #1e1a2a;
+  color: #f5f1fc;
+  font-size: 12px;
+}
+
+.ff-editor-caption {
+  width: min(100%, 620px);
+  max-height: clamp(56px, 14vh, 110px);
+  margin: 9px auto 0;
+  overflow: auto;
+  padding: 10px 14px;
+  border-radius: 7px;
+  background: #201b2a;
+  color: #c4bed3;
+  font-size: 13px;
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
+}
+
+.ff-editor-caption-title {
+  color: #f5f1fc;
+  font-family: Georgia, serif;
+  font-size: clamp(19px, 3vw, 26px);
+  line-height: 1.2;
+}
+
+.ff-editor-caption-title + p {
+  margin-top: 4px;
+}
+
+.ff-editor-caption--playful {
+  background: #35253f;
+  color: #f0cbdc;
+  text-align: center;
+}
+
+.ff-editor-caption--playful .ff-editor-caption-title,
+.ff-editor-style--playful {
+  color: #f8c1db;
+  font-family: ui-rounded, 'Segoe UI', system-ui, sans-serif;
+  font-weight: 750;
+}
+
+.ff-editor-caption--artsy {
+  border-left: 3px solid #b9a5ff;
+}
+
+.ff-editor-caption--artsy .ff-editor-caption-title,
+.ff-editor-style--artsy {
+  color: #e1d6ff;
+  font-family: Georgia, serif;
+  font-style: italic;
+}
+
+.ff-editor-controls {
+  display: block;
+  grid-area: controls;
+  min-inline-size: 0;
+  min-height: 0;
+  overflow: auto;
+  border: 0;
+  border-left: 1px solid #393449;
+  font-size: 13px;
+}
+
+.ff-editor-tabs,
+.ff-editor-modes {
+  display: flex;
+  gap: 4px;
+}
+
+.ff-editor-tabs {
+  position: sticky;
+  z-index: 1;
+  top: 0;
+  align-items: center;
+  padding: 10px 16px;
+  border-bottom: 1px solid #393449;
+  background: #1e1a2a;
+}
+
+.ff-editor-tabs button,
+.ff-editor-style-options button {
+  display: inline-flex;
+  min-height: 36px;
+  flex: 1;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  padding-inline: 5px;
+  border: 1px solid transparent;
+  border-radius: 8px;
+}
+
+.ff-editor-tabs button {
+  color: #c4bed3;
+  font-weight: 600;
+}
+
+.ff-editor-tabs button:hover,
+.ff-editor-style-options button:hover {
+  background-color: #2d273d;
+}
+
+.ff-editor-tabs button[aria-pressed='true'],
+.ff-editor-style-options button[aria-pressed='true'],
+.ff-editor-transforms button[aria-pressed='true'] {
+  border-color: #655681;
+  background: #342b48;
+  color: #eadfff;
+}
+
+.ff-editor-modes {
+  align-self: center;
+  padding: 3px;
+  border: 1px solid #393449;
+  border-radius: 8px;
+  background: #1e1a2a;
+}
+
+.ff-editor-modes button[aria-pressed='true'] {
+  background: #342b48;
+  color: #f5f1fc;
+}
+
+.ff-editor-options,
+.ff-editor-adjustments {
+  display: grid;
+  align-content: start;
+}
+
+.ff-editor-options {
+  gap: 20px;
+  padding: 16px;
+}
+
+.ff-editor-adjustments {
+  gap: 10px;
+}
+
+.ff-editor-section-title {
+  color: #f5f1fc;
+  font-size: 13px;
+  font-weight: 650;
+}
+
+.ff-editor-looks {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 5px;
+  margin-top: 8px;
+}
+
+.ff-editor-looks button {
+  display: grid;
+  justify-items: center;
+  gap: 6px;
+  padding: 6px 3px;
+  border: 1px solid transparent;
+  border-radius: 8px;
+  color: #c4bed3;
+  font-size: 11px;
+  text-align: center;
+}
+
+.ff-editor-looks button:hover,
+.ff-editor-looks button[aria-pressed='true'] {
+  border-color: #655681;
+  background: #342b48;
+  color: #f5f1fc;
+}
+
+.ff-editor-look {
+  width: 100%;
+  height: 26px;
+  border: 1px solid #ffffff26;
+  border-radius: 5px;
+  background: var(--ff-look);
+}
+
+.ff-editor-look--original { --ff-look: linear-gradient(135deg, #b8a7a2, #57556b); }
+.ff-editor-look--clean { --ff-look: linear-gradient(135deg, #eed3b0, #697b83); }
+.ff-editor-look--golden { --ff-look: linear-gradient(135deg, #f9d18b, #af615d); }
+.ff-editor-look--film { --ff-look: linear-gradient(135deg, #bd9f93, #6b7592); }
+.ff-editor-look--noir { --ff-look: linear-gradient(135deg, #d8d8dc, #25252b); }
+.ff-editor-look--vivid { --ff-look: linear-gradient(135deg, #f5a58c, #6551bd); }
+
+.ff-editor-slider {
+  display: grid;
+  grid-template-columns: 1fr auto;
+  align-items: center;
+  gap: 4px 8px;
+}
+
+.ff-editor-slider input {
+  grid-column: 1 / -1;
+  width: 100%;
+  min-height: 20px;
+  accent-color: var(--color-accent, #c2acff);
+  cursor: pointer;
+}
+
+.ff-editor-value {
+  color: #c4bed3;
+  font-variant-numeric: tabular-nums;
+}
+
+.ff-editor-transforms,
+.ff-editor-style-options {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px;
+}
+
+.ff-editor-field {
+  display: grid;
+  gap: 5px;
+}
+
+.ff-editor-field .field {
+  padding: 9px;
+  border-color: #494059;
+  background: #201b2d;
+  color: #f5f1fc;
+  font-size: 13px;
+}
+
+.ff-editor-field textarea {
+  resize: vertical;
+}
+
+.ff-editor-style-options button {
+  border-color: #494059;
+  background: #201b2d;
+}
+
+.ff-editor-style--classic {
+  font-family: Georgia, serif;
+}
+
+.ff-editor-link {
+  padding: 4px 7px;
+  border-radius: 5px;
+  color: #d1baff;
+  font-size: 12px;
+  font-weight: 600;
+}
+
+.ff-editor-link:hover {
+  background: #352b49;
+}
+
+.ff-editor-reset {
+  justify-self: start;
+}
+
+.ff-editor-footer {
+  grid-area: footer;
+  flex-wrap: wrap;
+  justify-content: end;
+  border-top: 1px solid #393449;
+}
+
+.ff-editor-save-error {
+  max-width: 100%;
+  margin-right: auto;
+  color: #ffb7bd;
+  font-size: 13px;
+}
+
+.ff-editor-sr-only {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+
+@media (max-width: 640px) {
+  .ff-editor {
+    width: calc(100% - 16px);
+    height: calc(100% - 16px);
+    border-radius: 12px;
+  }
+
+  .ff-editor-layout {
+    grid-template:
+      "head" auto
+      "stage" minmax(115px, 0.8fr)
+      "controls" minmax(0, 1fr)
+      "footer" auto
+      / minmax(0, 1fr);
+  }
+
+  .ff-editor-head,
+  .ff-editor-footer {
+    padding: 8px 12px;
+  }
+
+  .ff-editor-controls {
+    border-top: 1px solid #393449;
+    border-left: 0;
+  }
+
+  .ff-editor-options {
+    gap: 16px;
+    padding: 12px;
+  }
+}

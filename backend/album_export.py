@@ -1,0 +1,283 @@
+import logging
+import re
+from contextlib import ExitStack
+from dataclasses import dataclass
+from html import escape
+from pathlib import Path
+from string import Template
+from tempfile import TemporaryDirectory
+from threading import Lock, Thread, Timer
+from time import monotonic
+from uuid import uuid4
+from zipfile import ZipFile
+
+from anyio import CancelScope
+from starlette.concurrency import run_in_threadpool
+from starlette.exceptions import HTTPException
+from starlette.responses import FileResponse, HTMLResponse, JSONResponse
+
+from . import project_edits, project_media, video_render
+
+
+LOG = logging.getLogger(__name__)
+TEMPLATE = Template(Path(__file__).with_name("album.html").read_text(encoding="utf-8"))
+STYLES = {"classic", "playful", "artsy"}
+QUALITIES = {"full", "preview"}
+JOB_LIFETIME = 3600
+MAX_JOBS = 4
+NO_CACHE = {"Cache-Control": "no-store", "X-Content-Type-Options": "nosniff"}
+ALBUM_SECURITY = {
+    **NO_CACHE,
+    "Content-Security-Policy": (
+        "default-src 'none'; img-src 'self'; media-src 'self'; style-src 'unsafe-inline'; "
+        "base-uri 'none'; form-action 'none'; frame-ancestors 'self'"
+    ),
+}
+
+
+def caption(item: dict) -> str:
+    title = f'<h2>{escape(item["title"])}</h2>' if item["title"] else ""
+    description = f'<p>{escape(item["caption"])}</p>' if item["caption"] else ""
+    return f"<figcaption>{title}{description}</figcaption>" if title or description else ""
+
+
+def figure(item: dict, source: str, poster: str | None = None) -> str:
+    url = escape(source, quote=True)
+    label = escape(item["title"] or item["name"], quote=True)
+    if item["kind"] == "video":
+        poster_attribute = f' poster="{escape(poster, quote=True)}"' if poster else ""
+        media = (
+            f'<video src="{url}" aria-label="{label}" preload="none" playsinline controls{poster_attribute}>'
+            "Your browser could not play this video.</video>"
+        )
+    else:
+        media = f'<img src="{url}" alt="{label}" loading="lazy" decoding="async">'
+    style = item["style"] if item["style"] in STYLES else "classic"
+    return f'<figure class="{style}">{media}{caption(item)}</figure>'
+
+
+def gallery(title: str, figures: list[str]) -> str:
+    if figures:
+        label = "item" if len(figures) == 1 else "items"
+        summary = f"<p>{len(figures)} {label}</p>"
+        body = '<div class="gallery">' + "\n".join(figures) + "</div>"
+    else:
+        summary = ""
+        body = '<p class="empty">Add photos or videos to see your album here.</p>'
+    return TEMPLATE.substitute(title=escape(title), summary=summary, gallery=body)
+
+
+def project_name(project: Path) -> str:
+    return project_edits.read_record(project / "project.json")["name"]
+
+
+def album_preview(project: Path) -> HTMLResponse:
+    base = f"/api/projects/{project.name}/album/assets"
+    figures = [
+        figure(item, f"{base}/{item['id']}", item.get("thumbnailUrl"))
+        for item in project_media.list_items(project)
+    ]
+    return HTMLResponse(gallery(project_name(project), figures), headers=ALBUM_SECURITY)
+
+
+def album_asset(project: Path, asset_id: str) -> FileResponse:
+    item = project_media.get_item(project, asset_id)
+    return project_media.preview_response(project, item, headers=NO_CACHE)
+
+
+@dataclass
+class ExportJob:
+    id: str
+    project: Path
+    quality: str
+    total: int = 0
+    completed: int = 0
+    state: str = "queued"
+    error: str | None = None
+    folder: TemporaryDirectory | None = None
+    filename: str = "album.zip"
+    expires_at: float = 0
+    downloads: int = 0
+    timer: Timer | None = None
+
+    def report(self) -> dict:
+        result = {
+            "id": self.id, "state": self.state, "quality": self.quality,
+            "completed": self.completed, "total": self.total,
+        }
+        if self.error:
+            result["error"] = self.error
+        return result
+
+
+JOBS: dict[str, ExportJob] = {}
+JOBS_LOCK = Lock()
+
+
+def remove_job(job: ExportJob) -> None:
+    JOBS.pop(job.id)
+    if job.timer:
+        job.timer.cancel()
+    if job.folder:
+        job.folder.cleanup()
+
+
+def expire_job(job_id: str) -> None:
+    with JOBS_LOCK:
+        job = JOBS.get(job_id)
+        if job and not job.downloads:
+            remove_job(job)
+
+
+def release_download(job: ExportJob) -> None:
+    with JOBS_LOCK:
+        job.downloads -= 1
+        if not job.downloads and job.expires_at <= monotonic():
+            remove_job(job)
+
+
+def reserve_export(project: Path, quality: str) -> ExportJob:
+    with JOBS_LOCK:
+        if any(job.state in ("queued", "running") for job in JOBS.values()):
+            raise HTTPException(409, "An album is already being exported. Try again when it finishes.")
+        if len(JOBS) >= MAX_JOBS:
+            oldest = next((job for job in JOBS.values() if not job.downloads), None)
+            if oldest is None:
+                raise HTTPException(409, "Album downloads are in progress. Try again when one finishes.")
+            remove_job(oldest)
+        job = ExportJob(uuid4().hex, project, quality)
+        JOBS[job.id] = job
+        return job
+
+
+def archive_media(archive: ZipFile, folder: Path, item: dict, source: Path, index: int, *, preview: bool) -> str:
+    basename = f"media/{index:03}"
+    poster_url = None
+    if item["kind"] == "video":
+        url = f"{basename}.mp4"
+        target = folder / "render.mp4"
+        video_render.encode(source, target, item["adjustments"], preview=preview)
+        poster_url = f"{basename}-poster.jpg"
+        archive.writestr(poster_url, video_render.poster(target))
+    else:
+        with project_edits.render(source, item["adjustments"], preview=preview) as image:
+            alpha = image.mode == "RGBA"
+            extension = "png" if alpha else "jpg"
+            url = f"{basename}.{extension}"
+            target = folder / f"render.{extension}"
+            if alpha:
+                image.save(target, "PNG")
+            else:
+                image.save(target, "JPEG", quality=86 if preview else 94, optimize=True, subsampling=0)
+    archive.write(target, url)
+    target.unlink()
+    return figure(item, url, poster_url)
+
+
+def write_archive(
+    folder: Path, title: str, snapshot: list[tuple[dict, Path]], job: ExportJob,
+) -> None:
+    figures = []
+    with ZipFile(folder / "album.zip", "w") as archive:
+        for index, (item, source) in enumerate(snapshot, 1):
+            try:
+                figures.append(archive_media(archive, folder, item, source, index, preview=job.quality == "preview"))
+            except HTTPException as error:
+                raise HTTPException(error.status_code, f'{item["name"]}: {error.detail}') from error
+            with JOBS_LOCK:
+                job.completed = index
+        archive.writestr("index.html", gallery(title, figures))
+
+
+def build_export(
+    job: ExportJob, title: str, snapshot: list[tuple[dict, Path]], resources: ExitStack,
+) -> None:
+    with JOBS_LOCK:
+        job.state = "running"
+    folder = None
+    message = None
+    try:
+        with resources:
+            folder = TemporaryDirectory(prefix="fotofix-album-", ignore_cleanup_errors=True)
+            write_archive(Path(folder.name), title, snapshot, job)
+    except HTTPException as error:
+        message = str(error.detail)
+    except Exception:
+        LOG.exception("Could not export album for project %s", job.project.name)
+        message = "Could not build this album. Check available disk space and try again."
+    if message and folder:
+        folder.cleanup()
+        folder = None
+    with JOBS_LOCK:
+        job.state = "failed" if message else "ready"
+        job.error = message
+        job.folder = folder
+        job.expires_at = monotonic() + JOB_LIFETIME
+        timer = Timer(JOB_LIFETIME, expire_job, (job.id,))
+        timer.daemon = True
+        job.timer = timer
+        timer.start()
+
+
+def start_export(project: Path, *, quality: str = "full") -> JSONResponse:
+    if quality not in QUALITIES:
+        raise HTTPException(400, "Choose a full-quality export or a preview copy.")
+    job = reserve_export(project, quality)
+    try:
+        with ExitStack() as resources:
+            snapshot = resources.enter_context(project_media.snapshot(project))
+            if not snapshot:
+                raise HTTPException(400, "Add at least one photo or video before exporting.")
+            title = project_name(project)
+            filename = re.sub(r'[<>:"/\\|?*]', "-", title).strip(" .") or "Fotofix"
+            suffix = "-album-preview.zip" if quality == "preview" else "-album.zip"
+            job.filename = f"{filename}{suffix}"
+            job.total = len(snapshot)
+            result = job.report()
+            owned = resources.pop_all()
+            worker = Thread(target=build_export, args=(job, title, snapshot, owned), daemon=True)
+            try:
+                worker.start()
+            except RuntimeError:
+                owned.close()
+                raise
+    except Exception:
+        with JOBS_LOCK:
+            remove_job(job)
+        raise
+    return JSONResponse(result, status_code=202, headers=NO_CACHE)
+
+
+def find_job(project: Path, export_id: str) -> ExportJob:
+    job = JOBS.get(export_id)
+    if not job or job.project != project or (job.expires_at and job.expires_at <= monotonic()):
+        raise HTTPException(404, "This export has expired. Create another copy of the album.")
+    return job
+
+
+def export_status(project: Path, export_id: str) -> JSONResponse:
+    with JOBS_LOCK:
+        return JSONResponse(find_job(project, export_id).report(), headers=NO_CACHE)
+
+
+class ArchiveResponse(FileResponse):
+    def __init__(self, job: ExportJob, path: Path):
+        super().__init__(path, media_type="application/zip", filename=job.filename, headers=NO_CACHE)
+        self.job = job
+
+    async def __call__(self, scope, receive, send) -> None:
+        try:
+            await super().__call__(scope, receive, send)
+        finally:
+            with CancelScope(shield=True):
+                await run_in_threadpool(release_download, self.job)
+
+
+def download_export(project: Path, export_id: str) -> FileResponse:
+    with JOBS_LOCK:
+        job = find_job(project, export_id)
+        if not job.folder:
+            raise HTTPException(409, job.error or "This album is still being prepared.")
+        response = ArchiveResponse(job, Path(job.folder.name) / "album.zip")
+        job.downloads += 1
+        return response

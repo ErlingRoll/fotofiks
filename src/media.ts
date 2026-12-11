@@ -12,6 +12,7 @@ export interface MediaItem extends MediaLabels {
   importedAt: string
   captureKey: string | null
   previewUrl: string | null
+  fallbackUrl?: string
   thumbnailUrl: string | null
 }
 

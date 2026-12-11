@@ -1,10 +1,10 @@
-# Fotofix
+# Fotofix 1.0.0
 
-A local React, TypeScript, and Tailwind workspace with a Python backend for importing and previewing photos and videos.
+Fotofix is a local photo and video studio for building and exporting albums from your own media.
 
 ## Run locally
 
-Requires Node.js 22.12+ and Python 3.11+. Run this setup once from the project folder in PowerShell:
+Requires Node.js 22.12+ and Python 3.11+. Run setup from the project folder in PowerShell. If you already use Fotofix, rerun the dependency install when updating to 1.0.0.
 
 ```powershell
 npm ci
@@ -33,12 +33,12 @@ Open [Fotofix](http://127.0.0.1:8000).
 
 ## Import and preview
 
-- Use **Import files**, drag files into the workspace, or choose **Import folder** to add the supported files in a folder and its subfolders. Select an item in the library to preview it.
-- On Windows, insert an SD card and choose it in **Library → SD card**. The choice is stored in this browser's local storage. The app recognizes the saved card when it reconnects, even if its drive letter changes, and shows a connection toast. Use **Import from SD card** to copy supported media from `DCIM` and supported camera video folders, including Sony's `PRIVATE/M4ROOT/CLIP`.
+- Use **Import files**, drag files into the workspace, or choose **Import folder** from the arrow beside **Import files**. Select an item in the library to preview it.
+- On Windows, insert an SD card and choose it from that same import menu. Fotofix remembers the selected card in this browser and recognizes it when it reconnects, even if the drive letter changes. Use **Import from SD card** to copy supported media from `DCIM` and supported camera video folders, including Sony's `PRIVATE/M4ROOT/CLIP`.
 - For Sony Wi-Fi transfers, set PlayMemories Home to save to a folder such as `Pictures\Sony Inbox`. After **Send to Computer** completes on the camera, choose that folder in Fotofix.
 - Fotofix stores a copy of each original in `.media` and skips files whose contents are already present. Set `FOTOFIX_MEDIA_DIR` before starting Python to use a different storage location.
 - Photo formats include JPEG, PNG, WebP, GIF, AVIF and Sony ARW. A Sony RAW and JPEG with the same base filename and matching capture metadata appear as one photo. Use **JPEG** or **RAW** above the preview to choose which version appears in the library. The choice is saved in this browser for each photo.
-- RAW previews use `rawpy` to render the sensor data. Both original files stay available in local storage, and album and tag changes apply to both. MP4, M4V, MOV and WebM video playback depends on browser codec support.
+- RAW previews use `rawpy` to render the sensor data. Both original files stay available in local storage, and library album and tag changes apply to both. Fotofix uses the bundled FFmpeg encoder to play supported MP4, M4V, MOV, and WebM formats when the browser needs a compatible copy.
 
 ## Organize the library
 
@@ -46,9 +46,9 @@ Open [Fotofix](http://127.0.0.1:8000).
 - Use **Select** to add or remove tags and albums across multiple files. Search by filename and use the album and tag filters to narrow the library.
 - Fotofix saves album membership and tags in `organization.sqlite3` alongside the imported originals. Albums appear in the filter while they contain files.
 
-## Edit images in a project
+## Build a project album
 
-- Choose **New project**, enter a name, and create it. Use the **Project** picker to switch projects or clear the selection.
-- Select a photo in the library and choose **Edit image**. For a paired JPEG and RAW photo, choose the source version first. The editor supports rotation, horizontal flip, centered crop presets, brightness, contrast, and saturation.
-- Choose **Save copy** to create a separate PNG in the selected project. Each save creates a new copy and leaves the original files intact. RAW copies use a full-resolution RAW render, and animated images are edited as a still of the first frame.
-- Use **Saved edits** to reopen a copy. Choose **Download copy** to save it elsewhere or **View original** to return to its source. Project records and copies live under `.projects` inside the media storage directory.
+- Choose **New project**, then select library media and choose **Add copy to project**. Use **Select** to copy several files at once. When a photo has both JPEG and Sony RAW versions, choose the source version before copying.
+- Open a copy in **Project** and choose **Edit photo** or **Edit video**. Try a look such as **Polish**, **Golden hour**, or **Soft film**, then fine-tune brightness, contrast, saturation, and warmth. Photos also support crop, rotate, and flip. Video adjustments show a still-frame look preview in the editor and apply to the full clip on export. Animated images use their first frame.
+- Use **Text** to add a title and caption with Classic, Playful, or Artsy styling. Save your changes, then use the up and down arrows to arrange the album. Project copies and edits live under `.projects` in the media storage directory. **Saved edits** gives access to image copies made with earlier versions.
+- Choose **Preview album** to view the layout and captions. In the preview you can prepare a smaller preview ZIP or a full-quality ZIP. **Export album** starts the full-quality ZIP directly. Extract either ZIP and open `index.html` to use the album offline with its rendered photos and playable videos.

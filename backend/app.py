@@ -24,7 +24,7 @@ from starlette.responses import FileResponse, JSONResponse, Response
 from starlette.routing import Mount, Route
 from starlette.staticfiles import StaticFiles
 
-from . import organization, project_edits, sd_cards
+from . import album_export, organization, project_edits, project_media, sd_cards
 
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -132,6 +132,7 @@ def library_item(item: dict, labels: dict) -> dict:
         "captureKey": capture_key(LIBRARY / item_id / f"original{extension}", Path(item["name"]).stem)
         if extension in (".arw", ".jpg", ".jpeg") else None,
         "previewUrl": f"/api/media/{item_id}/preview" if extension == ".arw" else item["previewUrl"],
+        **({"fallbackUrl": f"/api/media/{item_id}/browser-preview"} if extension in VIDEOS else {}),
     }
 
 
@@ -330,6 +331,9 @@ def get_media(request: Request) -> FileResponse:
     elif variant == "preview":
         path = directory / f"original{extension}"
         media_type = (IMAGES if extension in IMAGES else VIDEOS)[extension]
+    elif variant == "browser-preview" and extension in VIDEOS:
+        path = project_media.library_video_preview(directory, directory / f"original{extension}")
+        media_type = "video/mp4"
     else:
         raise HTTPException(404, "Preview not found.")
 
@@ -404,6 +408,93 @@ def get_project_edit(request: Request) -> FileResponse:
     return FileResponse(path, media_type="image/png", headers={"X-Content-Type-Options": "nosniff"})
 
 
+def list_project_items(request: Request) -> JSONResponse:
+    return JSONResponse(project_media.list_items(requested_project(request)))
+
+
+def add_project_items(project: Path, source_ids: list[str]) -> dict:
+    sources = []
+    for source_id in dict.fromkeys(source_ids):
+        directory = media_directory(source_id)
+        item = read_item(directory)
+        sources.append((item, directory / f'original{item["extension"]}'))
+    return project_media.add_items(project, sources)
+
+
+async def create_project_items(request: Request) -> JSONResponse:
+    body = await project_edits.read_payload(request)
+    source_ids = body.get("sourceIds")
+    if not isinstance(source_ids, list) or not source_ids or not all(isinstance(item_id, str) for item_id in source_ids):
+        raise HTTPException(400, "Choose at least one photo or video to add.")
+    result = await run_in_threadpool(add_project_items, requested_project(request), source_ids)
+    return JSONResponse(result, status_code=201 if result["added"] else 200)
+
+
+async def reorder_project_items(request: Request) -> JSONResponse:
+    body = await project_edits.read_payload(request)
+    items = await run_in_threadpool(project_media.reorder_items, requested_project(request), body.get("itemIds"))
+    return JSONResponse(items)
+
+
+async def update_project_item(request: Request) -> JSONResponse:
+    body = await project_edits.read_payload(request)
+    item = await run_in_threadpool(project_media.update_item, requested_project(request), request.path_params["item_id"], body)
+    return JSONResponse(item)
+
+
+def delete_project_item(request: Request) -> JSONResponse:
+    return JSONResponse(project_media.remove_item(requested_project(request), request.path_params["item_id"]))
+
+
+def render_item_draft(project: Path, item_id: str, body: dict) -> Response:
+    item = project_media.get_item(project, item_id)
+    settings = project_edits.read_adjustments(body)
+    data, media_type = project_media.render_draft(project, item, settings)
+    return Response(data, media_type=media_type, headers={"Cache-Control": "no-store"})
+
+
+async def preview_project_item_draft(request: Request) -> Response:
+    body = await project_edits.read_payload(request)
+    return await run_in_threadpool(render_item_draft, requested_project(request), request.path_params["item_id"], body)
+
+
+def get_project_item_file(request: Request) -> FileResponse:
+    project = requested_project(request)
+    item = project_media.get_item(project, request.path_params["item_id"])
+    variant = request.path_params["variant"]
+    headers = {"X-Content-Type-Options": "nosniff"}
+    if variant == "original":
+        path = project_media.original_path(project, item)
+        return project_media.MediaFileResponse(path, media_type="application/octet-stream", filename=item["name"], headers=headers)
+    if variant not in ("preview", "thumbnail"):
+        raise HTTPException(404, "Preview not found.")
+    headers["Cache-Control"] = "no-cache"
+    return project_media.preview_response(
+        project, item, thumbnail=variant == "thumbnail", headers=headers,
+        requested_revision=request.query_params.get("v"),
+    )
+
+
+def view_album(request: Request) -> Response:
+    return album_export.album_preview(requested_project(request))
+
+
+def get_album_asset(request: Request) -> Response:
+    return album_export.album_asset(requested_project(request), request.path_params["asset_id"])
+
+
+def start_album_export(request: Request) -> Response:
+    return album_export.start_export(requested_project(request), quality=request.query_params.get("quality", "full"))
+
+
+def album_export_status(request: Request) -> Response:
+    return album_export.export_status(requested_project(request), request.path_params["export_id"])
+
+
+def download_album_export(request: Request) -> Response:
+    return album_export.download_export(requested_project(request), request.path_params["export_id"])
+
+
 def home(_request: Request) -> FileResponse:
     index = DIST / "index.html"
     if not index.is_file():
@@ -426,6 +517,18 @@ routes = [
     Route("/api/projects/{project_id}/edits", list_project_edits),
     Route("/api/projects/{project_id}/edits", create_project_edit, methods=["POST"]),
     Route("/api/projects/{project_id}/edits/{edit_id}/image", get_project_edit),
+    Route("/api/projects/{project_id}/items", list_project_items),
+    Route("/api/projects/{project_id}/items", create_project_items, methods=["POST"]),
+    Route("/api/projects/{project_id}/items/order", reorder_project_items, methods=["PATCH"]),
+    Route("/api/projects/{project_id}/items/{item_id}", update_project_item, methods=["PATCH"]),
+    Route("/api/projects/{project_id}/items/{item_id}", delete_project_item, methods=["DELETE"]),
+    Route("/api/projects/{project_id}/items/{item_id}/preview", preview_project_item_draft, methods=["POST"]),
+    Route("/api/projects/{project_id}/items/{item_id}/{variant}", get_project_item_file),
+    Route("/api/projects/{project_id}/album/preview", view_album),
+    Route("/api/projects/{project_id}/album/assets/{asset_id}", get_album_asset),
+    Route("/api/projects/{project_id}/album/export", start_album_export, methods=["POST"]),
+    Route("/api/projects/{project_id}/album/export/{export_id}", album_export_status),
+    Route("/api/projects/{project_id}/album/export/{export_id}/download", download_album_export),
     Route("/api/sd-cards", list_sd_cards),
     Route("/api/sd-cards/{card_id}/media", list_sd_media),
     Route("/api/sd-cards/{card_id}/import", import_sd_media, methods=["POST"]),

@@ -1,12 +1,16 @@
 import {
-  LuAperture as Aperture, LuArrowDownToLine as ArrowDownToLine,
-  LuCircleAlert as CircleAlert, LuClapperboard as Clapperboard, LuFolderOpen as FolderOpen,
+  LuAperture as Aperture, LuArrowDown as ArrowDown, LuArrowDownToLine as ArrowDownToLine,
+  LuArrowLeft as ArrowLeft, LuArrowUp as ArrowUp, LuChevronDown as ChevronDown,
+  LuCircleAlert as CircleAlert, LuClapperboard as Clapperboard, LuCopyPlus as CopyPlus,
+  LuFolderOpen as FolderOpen,
   LuImage as ImageIcon, LuImages as Images, LuListChecks as ListChecks, LuLoaderCircle as LoaderCircle,
-  LuPencil as Pencil, LuPlus as Plus, LuTag as Tag, LuX as X,
+  LuPanelsTopLeft as PanelsTopLeft, LuPencil as Pencil, LuPlus as Plus,
+  LuTag as Tag, LuTrash2 as Trash, LuX as X,
 } from 'react-icons/lu'
-import { useCallback, useEffect, useMemo, useRef, useState, type DragEvent } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState, type DragEvent, type ReactNode } from 'react'
 import { toast } from 'react-toastify'
-import ImageEditor from './ImageEditor'
+import AlbumControls from './AlbumControls'
+import { ProjectItemEditor } from './ImageEditor'
 import {
   filterLibrary, initialFilters, libraryLabels, LibraryFilterControls, MediaOrganization, type LibraryFilters,
 } from './MediaOrganization'
@@ -17,7 +21,8 @@ import {
   importMedia, isMediaFile, listMedia, mergeMedia,
   type ImportResponse, type LabelChange, type LibraryItem, type MediaItem,
 } from './media'
-import { saveActiveProject, type ImageEdit, type Project } from './projects'
+import { readActiveProject, saveActiveProject, type ImageEdit, type Project } from './projects'
+import { addProjectItems, listProjectItems, orderProjectItems, removeProjectItem, type ProjectItem } from './projectMedia'
 import { importCardFile, listCardFiles, SdCardDisconnectedError, type SdCard } from './sdCards'
 import { readRawPreferences, saveRawPreferences } from './settings'
 
@@ -72,19 +77,18 @@ function LibraryEntry({ item, version, selected, onSelect }: {
   )
 }
 
-function MediaPreview({ item, saved = false }: {
-  item: Pick<MediaItem, 'kind' | 'name' | 'previewUrl'>
-  saved?: boolean
+function MediaPreview({ item }: {
+  item: Pick<MediaItem, 'kind' | 'name' | 'previewUrl' | 'fallbackUrl'> & Partial<Pick<MediaItem, 'thumbnailUrl'>>
 }) {
   const [failed, setFailed] = useState(false)
-  if (failed || !item.previewUrl) {
+  const [usingFallback, setUsingFallback] = useState(!item.previewUrl)
+  const url = usingFallback ? item.fallbackUrl : item.previewUrl
+  if (failed || !url) {
     return (
       <div className="empty-copy">
         <CircleAlert size={30} className="mb-4 text-muted" aria-hidden="true" />
         <h2>Preview unavailable</h2>
-        <p>{saved ? 'This saved edit couldn’t be displayed.' : item.kind === 'video'
-          ? 'This browser couldn’t play this video format. The original is saved in your library.'
-          : 'This image couldn’t be displayed. The original is saved in your library.'}</p>
+        <p>{item.kind === 'video' ? 'This video couldn’t be played.' : 'This image couldn’t be displayed.'}</p>
       </div>
     )
   }
@@ -92,20 +96,43 @@ function MediaPreview({ item, saved = false }: {
   return item.kind === 'video' ? (
     <video
       className="preview-media"
-      src={item.previewUrl}
+      src={url}
+      poster={item.thumbnailUrl ?? undefined}
       aria-label={item.name}
       controls
       playsInline
-      preload="metadata"
-      onError={() => setFailed(true)}
+      preload={item.thumbnailUrl ? 'none' : 'metadata'}
+      onError={() => {
+        if (item.fallbackUrl && !usingFallback) setUsingFallback(true)
+        else setFailed(true)
+      }}
     />
   ) : (
     <img
       className="preview-media"
-      src={item.previewUrl}
+      src={url}
       alt={item.name}
       onError={() => setFailed(true)}
     />
+  )
+}
+
+function StudioEmpty({ title, description, children, icon: Icon = Images }: {
+  title: string
+  description?: string
+  children?: ReactNode
+  icon?: typeof Images
+}) {
+  return (
+    <div className="empty-copy">
+      <div className="drop-mark" aria-hidden="true">
+        <span className="drop-mark-back" />
+        <span className="drop-mark-front"><Icon size={30} strokeWidth={1.45} /></span>
+      </div>
+      <h2>{title}</h2>
+      {description && <p>{description}</p>}
+      {children}
+    </div>
   )
 }
 
@@ -165,11 +192,17 @@ export default function App() {
   const [files, setFiles] = useState<MediaItem[]>([])
   const [rawPreferences, setRawPreferences] = useState(readRawPreferences)
   const [selectedId, setSelectedId] = useState<string | null>(null)
+  const [view, setView] = useState<'library' | 'project'>(() => readActiveProject() ? 'project' : 'library')
   const [project, setProject] = useState<Project | null>(null)
+  const [projectItems, setProjectItems] = useState<ProjectItem[] | null>(null)
+  const [projectError, setProjectError] = useState('')
+  const [projectAttempt, setProjectAttempt] = useState(0)
+  const [projectRevision, setProjectRevision] = useState(0)
+  const [selectedProjectId, setSelectedProjectId] = useState<string | null>(null)
+  const [working, setWorking] = useState(false)
   const [creatingProject, setCreatingProject] = useState(false)
-  const [editorSource, setEditorSource] = useState<MediaItem | null>(null)
+  const [editorItem, setEditorItem] = useState<ProjectItem | null>(null)
   const [selectedEdit, setSelectedEdit] = useState<ImageEdit | null>(null)
-  const [recentEdit, setRecentEdit] = useState<ImageEdit | null>(null)
   const [filters, setFilters] = useState(initialFilters)
   const [bulkMode, setBulkMode] = useState(false)
   const [checkedIds, setCheckedIds] = useState<Set<string>>(() => new Set())
@@ -182,9 +215,12 @@ export default function App() {
   const [result, setResult] = useState<ImportResult | null>(null)
   const fileInput = useRef<HTMLInputElement>(null)
   const folderInput = useRef<HTMLInputElement>(null)
+  const importMenu = useRef<HTMLDetailsElement>(null)
   const dragDepth = useRef(0)
   const importing = useRef(false)
   const updatingLabels = useRef(false)
+  const mutatingProject = useRef(false)
+  const activeProjectId = useRef<string | null>(null)
   const items = useMemo(() => groupMedia(files), [files])
   const labels = useMemo(() => libraryLabels(items), [items])
   const visibleItems = useMemo(() => filterLibrary(items, filters), [items, filters])
@@ -194,8 +230,10 @@ export default function App() {
   const pairedRaw = selected?.versions[1]
   const editItems = bulkMode ? visibleItems.filter((item) => checkedIds.has(item.id)) : selected ? [selected] : []
   const allVisibleChecked = visibleItems.length > 0 && editItems.length === visibleItems.length
-  const canEditImage = !bulkMode && !selectedEdit && preview?.kind === 'image'
-  const previewName = selectedEdit?.name ?? preview?.name
+  const currentItem = projectItems?.find((item) => item.id === selectedProjectId) ?? projectItems?.[0]
+  const currentIndex = currentItem && projectItems ? projectItems.indexOf(currentItem) : -1
+  const previewName = view === 'library' ? preview?.name : selectedEdit?.name ?? (currentItem?.title || currentItem?.name)
+  const projectId = project?.id
 
   useEffect(() => {
     let active = true
@@ -212,36 +250,110 @@ export default function App() {
     return () => { active = false }
   }, [loadAttempt])
 
+  useEffect(() => {
+    if (!projectId) return
+    const controller = new AbortController()
+    listProjectItems(projectId, controller.signal).then((loaded) => {
+      if (!controller.signal.aborted) setProjectItems(loaded)
+    }).catch((error) => {
+      if (!controller.signal.aborted) setProjectError(error instanceof Error ? error.message : 'Could not load project media.')
+    })
+    return () => controller.abort()
+  }, [projectAttempt, projectId])
+
   const chooseProject = useCallback((next: Project | null) => {
+    const nextId = next?.id ?? null
+    if (activeProjectId.current !== nextId) {
+      activeProjectId.current = nextId
+      setProjectItems(null)
+      setProjectError('')
+      setSelectedProjectId(null)
+      setSelectedEdit(null)
+    }
     setProject(next)
-    setSelectedEdit(null)
     saveActiveProject(next)
   }, [])
 
-  function chooseEdit(edit: ImageEdit | null) {
-    if (edit) {
-      setBulkMode(false)
-      setCheckedIds(new Set())
-    }
-    setSelectedEdit(edit)
+  function handleProjectCreated(next: Project) {
+    chooseProject(next)
+    setView('project')
   }
 
-  function viewOriginal(edit: ImageEdit) {
-    const item = items.find(({ versions }) => versions.some(({ id }) => id === edit.sourceId))
+  function viewOriginal(sourceId: string) {
+    const item = items.find(({ versions }) => versions.some(({ id }) => id === sourceId))
     if (item) {
       if (!visibleItems.includes(item)) updateFilters(initialFilters)
-      setSelectedId(edit.sourceId)
+      setSelectedId(sourceId)
       const raw = item.versions[1]
-      if (raw) chooseVersion(raw.id, raw.id === edit.sourceId)
+      if (raw) chooseVersion(raw.id, raw.id === sourceId)
     }
-    setSelectedEdit(null)
+    setBulkMode(false)
+    setCheckedIds(new Set())
+    setView('library')
   }
 
-  function showSavedEdit(edit: ImageEdit) {
-    setEditorSource(null)
-    setRecentEdit(edit)
-    chooseEdit(edit)
-    toast.success('Image copy saved to the project.')
+  function showSavedItem(item: ProjectItem) {
+    setEditorItem(null)
+    setProjectItems((current) => current?.map((entry) => entry.id === item.id ? item : entry) ?? null)
+    setProjectRevision((current) => current + 1)
+    toast.success('Changes saved.')
+  }
+
+  async function mutateProject(action: () => Promise<void>) {
+    if (mutatingProject.current || creatingProject) return
+    mutatingProject.current = true
+    setWorking(true)
+    try {
+      await action()
+    } catch (error) {
+      toast.error(error instanceof Error ? error.message : 'Could not update the project.')
+    } finally {
+      mutatingProject.current = false
+      setWorking(false)
+    }
+  }
+
+  function addSelection() {
+    if (!project || !projectItems || !editItems.length) return
+    const ids = editItems.map((item) => displayedVersion(item, rawPreferences).id)
+    void mutateProject(async () => {
+      const result = await addProjectItems(project.id, ids)
+      const firstNewItem = result.items.find((item) => !projectItems.some(({ id }) => item.id === id))
+      if (result.added) setProjectRevision((current) => current + 1)
+      setProjectItems(result.items)
+      setSelectedProjectId((firstNewItem ?? result.items.find(({ sourceId }) => ids.includes(sourceId)))?.id ?? null)
+      setSelectedEdit(null)
+      setBulkMode(false)
+      setCheckedIds(new Set())
+      setView('project')
+      if (result.added) toast.success(result.added === 1 ? 'Copy added to the project.' : `${result.added} copies added to the project.`)
+      else toast.info('The selection is already in this project.')
+    })
+  }
+
+  function moveItem(direction: -1 | 1) {
+    if (!project || !projectItems || currentIndex < 0) return
+    const next = currentIndex + direction
+    if (next < 0 || next >= projectItems.length) return
+    const ids = projectItems.map(({ id }) => id)
+    const [moving] = ids.splice(currentIndex, 1)
+    ids.splice(next, 0, moving)
+    void mutateProject(async () => {
+      setProjectItems(await orderProjectItems(project.id, ids))
+      setProjectRevision((current) => current + 1)
+    })
+  }
+
+  function removeItem() {
+    if (!project || !currentItem || working) return
+    if (!window.confirm(`Remove “${currentItem.title || currentItem.name}” from this project?`)) return
+    void mutateProject(async () => {
+      const remaining = await removeProjectItem(project.id, currentItem.id)
+      setProjectItems(remaining)
+      setSelectedProjectId((remaining[currentIndex] ?? remaining.at(-1))?.id ?? null)
+      setProjectRevision((current) => current + 1)
+      toast.success('Copy removed from the project.')
+    })
   }
 
   function chooseVersion(rawId: string, showRaw: boolean) {
@@ -326,6 +438,7 @@ export default function App() {
 
   function importFiles(files: File[]) {
     if (!files.length) return
+    if (!importing.current) setView('library')
     const supported = files.filter(isMediaFile)
     void importSources(async () => supported.map((file) => ({
       name: file.name,
@@ -389,39 +502,63 @@ export default function App() {
           <span className="brand-mark"><Aperture size={19} strokeWidth={2.3} aria-hidden="true" /></span>
           Fotofix
         </h1>
-        <div className="flex items-center gap-2">
-          <button type="button" className="button button-secondary" disabled={Boolean(progress)}
-            onClick={() => folderInput.current?.click()}>
-            <FolderOpen size={17} aria-hidden="true" />
-            Import folder
+        <nav className="workspace-nav" aria-label="Workspace">
+          <button type="button" aria-current={view === 'library' ? 'page' : undefined} onClick={() => setView('library')}>
+            <Images size={16} aria-hidden="true" /> Library
           </button>
+          <button type="button" aria-current={view === 'project' ? 'page' : undefined} onClick={() => setView('project')}>
+            <PanelsTopLeft size={16} aria-hidden="true" /> Project
+          </button>
+        </nav>
+        <div className="import-controls">
           <button type="button" className="button button-primary" disabled={Boolean(progress)}
             onClick={() => fileInput.current?.click()}>
             <Plus size={17} aria-hidden="true" />
             Import files
           </button>
+          <details className="import-menu" ref={importMenu} onBlur={(event) => {
+            if (event.relatedTarget && !event.currentTarget.contains(event.relatedTarget)) event.currentTarget.open = false
+          }} onKeyDown={(event) => {
+            if (event.key !== 'Escape') return
+            event.currentTarget.open = false
+            event.currentTarget.querySelector('summary')?.focus()
+          }}>
+            <summary className="button button-primary" aria-label="More import options">
+              <ChevronDown size={16} aria-hidden="true" />
+            </summary>
+            <div className="import-menu-content">
+              <button type="button" className="button button-secondary" disabled={Boolean(progress)} onClick={() => {
+                if (importMenu.current) importMenu.current.open = false
+                folderInput.current?.click()
+              }}>
+                <FolderOpen size={17} aria-hidden="true" /> Import folder
+              </button>
+              <SdCardSource busy={Boolean(progress)} onImport={(card) => {
+                if (importMenu.current) importMenu.current.open = false
+                setView('library')
+                importSdCard(card)
+              }} />
+            </div>
+          </details>
         </div>
       </header>
 
-      <aside className="sidebar" aria-labelledby="library-title">
+      <aside className="sidebar" aria-labelledby="library-title" hidden={view !== 'library'}>
         <div className="sidebar-head">
-          <Images size={17} className="text-muted" aria-hidden="true" />
-          <h2 id="library-title">Library</h2>
-          <span className="text-xs tabular-nums text-muted" aria-label={`${visibleItems.length} of ${items.length} items`}>
+          <h2 id="library-title">Media library</h2>
+          <span className="item-count" aria-label={`${visibleItems.length} of ${items.length} items`}>
             {visibleItems.length === items.length ? items.length : `${visibleItems.length} / ${items.length}`}
           </span>
           {items.length > 0 && (
             <button type="button" className="library-action ml-auto" aria-pressed={bulkMode} onClick={() => {
               setBulkMode(!bulkMode)
               setCheckedIds(new Set())
-              setSelectedEdit(null)
             }}>
               <ListChecks size={15} aria-hidden="true" />
               {bulkMode ? 'Done' : 'Select'}
             </button>
           )}
         </div>
-        <SdCardSource busy={Boolean(progress)} onImport={importSdCard} />
         {items.length > 0 && <LibraryFilterControls filters={filters} labels={labels} onChange={updateFilters} />}
         {bulkMode && visibleItems.length > 0 && (
           <button type="button" className="library-action select-visible" onClick={() => {
@@ -460,11 +597,8 @@ export default function App() {
                   <input className="library-checkbox" type="checkbox" checked={checkedIds.has(item.id)}
                     aria-label={`Select ${version.name}`} onChange={(event) => toggleChecked(item.id, event.currentTarget.checked)} />
                 )}
-                <LibraryEntry item={item} version={version} selected={!selectedEdit && item.id === selected?.id}
-                  onSelect={() => {
-                    setSelectedId(item.id)
-                    setSelectedEdit(null)
-                  }} />
+                <LibraryEntry item={item} version={version} selected={item.id === selected?.id}
+                  onSelect={() => setSelectedId(item.id)} />
               </div>
             )
           })}
@@ -472,60 +606,78 @@ export default function App() {
         <ImportNotice progress={progress} result={result} onDismiss={() => setResult(null)} />
       </aside>
 
+      <aside className="sidebar" aria-labelledby="project-media-title" hidden={view !== 'project'}>
+        <div className="sidebar-head">
+          <h2 id="project-media-title">Project media</h2>
+          {projectItems && <span className="item-count" aria-label={`${projectItems.length} items`}>{projectItems.length}</span>}
+          <button className="library-action ml-auto" type="button" onClick={() => setView('library')}>
+            <Plus size={15} aria-hidden="true" /> Add
+          </button>
+        </div>
+        <div className="library-list">
+          {projectError ? (
+            <div className="sidebar-message" role="alert">
+              <p>{projectError}</p>
+              <button className="mt-2 text-accent hover:underline" type="button" onClick={() => {
+                setProjectError('')
+                setProjectAttempt((current) => current + 1)
+              }}>Try again</button>
+            </div>
+          ) : project && !projectItems ? (
+            <p className="sidebar-message" role="status">Loading project…</p>
+          ) : projectItems?.length ? projectItems.map((item) => (
+            <button key={item.id} type="button"
+              className={`library-entry project-entry ${!selectedEdit && item.id === currentItem?.id ? 'is-selected' : ''}`}
+              aria-current={!selectedEdit && item.id === currentItem?.id ? true : undefined}
+              onClick={() => {
+                setSelectedProjectId(item.id)
+                setSelectedEdit(null)
+              }}>
+              <span className="thumbnail">
+                {item.thumbnailUrl ? <img src={item.thumbnailUrl} alt="" loading="lazy" decoding="async" />
+                  : item.kind === 'video' ? <Clapperboard size={19} aria-hidden="true" /> : <ImageIcon size={19} aria-hidden="true" />}
+              </span>
+              <span className="min-w-0 flex-1">
+                <span className="block truncate text-[13px] font-semibold" title={item.title || item.name}>{item.title || item.name}</span>
+                <span className="mt-1 block text-[11px] text-muted">{item.kind === 'video' ? 'Video' : 'Photo'} · {formatType(item.extension)}</span>
+              </span>
+            </button>
+          )) : <p className="sidebar-message">Copies added to a project appear here.</p>}
+        </div>
+      </aside>
+
       <main className="preview">
-        <section className="project-bar" aria-label="Projects">
-          <ProjectPicker selected={project} saving={creatingProject} onSelect={chooseProject}
-            onSavingChange={setCreatingProject} />
-          {project && <ProjectEditPicker key={project.id} project={project} selected={selectedEdit}
-            recent={recentEdit?.projectId === project.id ? recentEdit : null} onSelect={chooseEdit} />}
-          {canEditImage && !project && <p id="project-edit-hint" className="project-feedback">Select a project to edit images.</p>}
-        </section>
         <div className="preview-head">
-          <h2 className="min-w-0 flex-1 truncate" title={previewName}>{previewName ?? 'Preview'}</h2>
-          {selectedEdit ? (
-            <>
-              <button className="button button-secondary" type="button" onClick={() => viewOriginal(selectedEdit)}>View original</button>
-              <a className="button button-primary" href={selectedEdit.previewUrl} download={selectedEdit.name}>
-                <ArrowDownToLine size={15} aria-hidden="true" /> Download copy
-              </a>
-            </>
-          ) : preview && (pairedRaw ? (
+          <div className="preview-name">
+            {view === 'project' ? <PanelsTopLeft size={17} aria-hidden="true" /> : <ImageIcon size={17} aria-hidden="true" />}
+            <h2 className="truncate" title={previewName}>{previewName ?? (view === 'project' ? 'Project workspace' : 'Preview')}</h2>
+          </div>
+          {view === 'library' && preview && pairedRaw && (
             <div className="version-switch" role="group" aria-label="Preview version">
               <button type="button" aria-pressed={preview.id !== pairedRaw.id}
                 onClick={() => chooseVersion(pairedRaw.id, false)}>JPEG</button>
               <button type="button" aria-pressed={preview.id === pairedRaw.id}
                 onClick={() => chooseVersion(pairedRaw.id, true)}>RAW</button>
             </div>
-          ) : (
-            <span className="preview-filetype shrink-0 text-xs text-muted">
-              {formatType(preview.extension)} · {formatSize(preview.size)}
-            </span>
-          ))}
-          {canEditImage && (
-            <button type="button" className="button button-secondary" disabled={!project || creatingProject || !preview.previewUrl}
-              aria-describedby={project ? undefined : 'project-edit-hint'} onClick={() => setEditorSource(preview)}>
-              <Pencil size={15} aria-hidden="true" /> Edit image
-            </button>
           )}
         </div>
         <div className="preview-stage">
-          {selectedEdit ? (
-            <MediaPreview key={selectedEdit.id} item={{ ...selectedEdit, kind: 'image' }} saved />
-          ) : preview ? (
-            <MediaPreview key={preview.id} item={preview} />
-          ) : items.length > 0 ? (
-            <div className="empty-copy"><h2>No matching files</h2></div>
-          ) : (
-            <div className="empty-copy">
-              <div className="drop-mark" aria-hidden="true">
-                <span className="drop-mark-back" />
-                <span className="drop-mark-front"><ArrowDownToLine size={29} strokeWidth={1.6} /></span>
-              </div>
-              <h2>Drop photos and videos here</h2>
-              <p>Choose files or a folder to add them to your library.</p>
-              <span className="mt-5 text-xs text-muted">JPEG, Sony RAW, MP4 and more</span>
-            </div>
-          )}
+          {view === 'library' && (preview ? <MediaPreview key={preview.id} item={preview} />
+            : items.length > 0 ? <StudioEmpty title="No matching files" />
+            : <StudioEmpty title="Bring your photos and videos in" description="Drop files here or choose them from your device.">
+              <button className="button button-primary" type="button" disabled={Boolean(progress)}
+                onClick={() => fileInput.current?.click()}><Plus size={17} aria-hidden="true" /> Import files</button>
+            </StudioEmpty>)}
+          {view === 'project' && (selectedEdit ? <MediaPreview key={selectedEdit.id} item={{ ...selectedEdit, kind: 'image' }} />
+            : currentItem ? <MediaPreview key={currentItem.previewUrl} item={currentItem} />
+            : projectError ? <StudioEmpty title="Project media unavailable" />
+            : project && !projectItems ? <p className="text-sm text-muted" role="status">Loading project…</p>
+            : project ? <StudioEmpty title="Make this album yours" description="Add photos or videos from the library to start editing." icon={PanelsTopLeft}>
+              <button className="button button-primary" type="button" onClick={() => setView('library')}>
+                <ArrowLeft size={16} aria-hidden="true" /> Browse library
+              </button>
+            </StudioEmpty> : <StudioEmpty title="Start a project" icon={PanelsTopLeft}
+              description="Create or select a project to edit copies and build an album." />)}
           {dragging && !progress && (
             <div className="drop-overlay">
               <ArrowDownToLine size={29} aria-hidden="true" />
@@ -533,14 +685,87 @@ export default function App() {
             </div>
           )}
         </div>
-        {!selectedEdit && (selected || bulkMode) && (
-          <MediaOrganization key={bulkMode ? 'bulk' : selected?.id}
-            items={editItems} labels={labels} bulk={bulkMode}
-            disabled={loading || savingLabels} onChange={editLabels} />
-        )}
       </main>
-      {project && editorSource && (
-        <ImageEditor project={project} source={editorSource} onClose={() => setEditorSource(null)} onSaved={showSavedEdit} />
+
+      <aside className="inspector" aria-label="Workspace controls">
+        <section className="inspector-project" aria-label="Projects">
+          <ProjectPicker selected={project} disabled={working} saving={creatingProject} onSavingChange={setCreatingProject}
+            onSelect={chooseProject} onCreated={handleProjectCreated} />
+          {project && view === 'project' && <ProjectEditPicker key={project.id} project={project} selected={selectedEdit}
+            onSelect={setSelectedEdit} />}
+        </section>
+        {view === 'library' && (
+          <>
+            <section className="inspector-section" aria-label="Library selection">
+              <h2>{bulkMode ? 'Selection' : 'File details'}</h2>
+              {bulkMode ? <p className="text-sm text-muted">{editItems.length} selected</p> : preview ? (
+                <dl className="file-details">
+                  <div><dt>Format</dt><dd>{formatType(preview.extension)}</dd></div>
+                  <div><dt>Size</dt><dd>{formatSize(preview.size)}</dd></div>
+                </dl>
+              ) : <p className="text-sm text-muted">Select a photo or video to see its details.</p>}
+              {(preview || bulkMode) && (
+                <button className="button button-primary" type="button"
+                  disabled={working || creatingProject || !project || !projectItems || !editItems.length} onClick={addSelection}>
+                  {working ? <LoaderCircle size={17} className="animate-spin" aria-hidden="true" />
+                    : <CopyPlus size={17} aria-hidden="true" />}
+                  {working ? 'Adding copies…' : editItems.length > 1 ? `Add ${editItems.length} copies to project` : 'Add copy to project'}
+                </button>
+              )}
+              {(preview || bulkMode) && !project && <p className="text-xs text-muted">Select or create a project first.</p>}
+              {projectError && <p className="text-xs text-muted">Open Project to retry loading project media.</p>}
+            </section>
+            {(selected || bulkMode) && (
+              <MediaOrganization key={bulkMode ? 'bulk' : selected?.id} items={editItems} labels={labels} bulk={bulkMode}
+                disabled={loading || savingLabels} onChange={editLabels} />
+            )}
+          </>
+        )}
+        {view === 'project' && selectedEdit && (
+          <section className="inspector-section">
+            <h2>Saved edit</h2>
+            {files.some(({ id }) => id === selectedEdit.sourceId) && (
+              <button className="button button-secondary" type="button" onClick={() => viewOriginal(selectedEdit.sourceId)}>View original</button>
+            )}
+            <a className="button button-secondary" href={selectedEdit.previewUrl} download={selectedEdit.name}>
+              <ArrowDownToLine size={16} aria-hidden="true" /> Download copy
+            </a>
+          </section>
+        )}
+        {view === 'project' && currentItem && !selectedEdit && (
+          <section className="inspector-section" aria-label="Edit project media">
+            <h2>{currentItem.kind === 'video' ? 'Video' : 'Photo'}</h2>
+            <button className="button button-secondary" type="button" disabled={working || creatingProject} onClick={() => setEditorItem(currentItem)}>
+              <Pencil size={16} aria-hidden="true" /> {currentItem.kind === 'video' ? 'Edit video' : 'Edit photo'}
+            </button>
+            {(currentItem.title || currentItem.caption) && (
+              <div className={`item-caption caption-${currentItem.style}`}>
+                {currentItem.title && <h3>{currentItem.title}</h3>}
+                {currentItem.caption && <p>{currentItem.caption}</p>}
+              </div>
+            )}
+            <div className="album-order" aria-label="Album order">
+              <span>{currentIndex + 1} of {projectItems?.length}</span>
+              <button className="icon-button" type="button" title="Move earlier" aria-label="Move earlier"
+                disabled={working || creatingProject || currentIndex === 0} onClick={() => moveItem(-1)}><ArrowUp size={16} /></button>
+              <button className="icon-button" type="button" title="Move later" aria-label="Move later"
+                disabled={working || creatingProject || currentIndex >= (projectItems?.length ?? 0) - 1} onClick={() => moveItem(1)}><ArrowDown size={16} /></button>
+            </div>
+            <div className="project-item-links">
+              <a href={currentItem.originalUrl} download>Download source copy</a>
+              <button className="icon-button" title="Remove copy" aria-label="Remove copy"
+                type="button" disabled={working || creatingProject} onClick={removeItem}><Trash size={16} aria-hidden="true" /></button>
+            </div>
+          </section>
+        )}
+        {project && <section className="inspector-section album-section" aria-label="Album" hidden={view !== 'project'}>
+          <h2>Album</h2>
+          <AlbumControls key={project.id} project={project} hasItems={Boolean(projectItems?.length)} revision={projectRevision}
+            disabled={working || !projectItems} />
+        </section>}
+      </aside>
+      {project && editorItem && (
+        <ProjectItemEditor project={project} item={editorItem} onClose={() => setEditorItem(null)} onSaved={showSavedItem} />
       )}
     </div>
   )

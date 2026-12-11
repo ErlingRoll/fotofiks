@@ -1,0 +1,88 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>$title</title>
+  <style>
+    :root {
+      color-scheme: dark;
+      background: #14111c;
+      color: #f5f1fc;
+      font: 16px/1.55 system-ui, sans-serif;
+    }
+    * { box-sizing: border-box; }
+    body { margin: 0; }
+    header {
+      padding: clamp(2.5rem, 9vw, 7rem) 1.5rem clamp(2rem, 5vw, 4rem);
+      text-align: center;
+      border-bottom: 1px solid #322943;
+      background: radial-gradient(ellipse at 50% 0%, #322547, #14111c 72%);
+    }
+    h1 {
+      max-width: 64rem;
+      margin: 0 auto .5rem;
+      font: 400 clamp(2.25rem, 7vw, 5rem)/1.05 Georgia, serif;
+      letter-spacing: -.045em;
+      overflow-wrap: anywhere;
+      text-wrap: balance;
+    }
+    header p { margin: 0; color: #c4bed3; font-size: .9rem; }
+    main {
+      max-width: 76rem;
+      margin: 0 auto;
+      padding: clamp(1rem, 4vw, 3rem);
+    }
+    .gallery {
+      display: grid;
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+      gap: clamp(1rem, 3vw, 2.25rem);
+      align-items: start;
+    }
+    figure {
+      margin: 0;
+      overflow: hidden;
+      background: #201b2a;
+      border: 1px solid #322943;
+      border-radius: .9rem;
+    }
+    figure:only-child {
+      grid-column: 1 / -1;
+      width: min(100%, 56rem);
+      justify-self: center;
+    }
+    img, video {
+      display: block;
+      width: 100%;
+      max-height: min(70svh, 45rem);
+      min-height: 8rem;
+      object-fit: contain;
+      background: #100d17;
+    }
+    video { aspect-ratio: 16 / 9; }
+    figcaption {
+      padding: 1rem 1.2rem 1.2rem;
+      overflow-wrap: anywhere;
+    }
+    h2 { margin: 0; color: #f5f1fc; font: 400 1.5rem/1.15 Georgia, serif; }
+    figcaption p { margin: 0; color: #c4bed3; font-size: .95rem; white-space: pre-wrap; }
+    h2 + p { margin-top: .5rem; }
+    .playful figcaption { text-align: center; background: #35253f; }
+    .playful h2 { color: #f8c1db; font-family: ui-rounded, "Segoe UI", system-ui, sans-serif; font-weight: 700; }
+    .playful p { color: #f0cbdc; }
+    .artsy figcaption { border-inline-start: .2rem solid #b9a5ff; }
+    .artsy h2 { color: #e1d6ff; font-style: italic; }
+    .empty { text-align: center; color: #c4bed3; }
+    @media (max-width: 40rem) {
+      .gallery { grid-template-columns: minmax(0, 1fr); }
+    }
+  </style>
+</head>
+<body>
+  <header>
+    <h1>$title</h1>
+    $summary
+  </header>
+  <main>$gallery</main>
+</body>
+</html>

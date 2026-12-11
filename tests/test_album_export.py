@@ -1,0 +1,176 @@
+import asyncio
+import json
+import subprocess
+import time
+import unittest
+from io import BytesIO
+from pathlib import Path
+from tempfile import TemporaryDirectory
+from zipfile import ZipFile
+
+import imageio_ffmpeg
+from PIL import Image
+from starlette.exceptions import HTTPException
+
+from backend import album_export, project_edits, project_media, video_render
+
+
+async def read_file_prefix(response):
+    events = []
+
+    async def send(message):
+        events.append(message)
+
+    async def receive():
+        await asyncio.Future()
+
+    scope = {"type": "http", "method": "GET", "headers": [(b"range", b"bytes=0-3")], "extensions": {}}
+    await response(scope, receive, send)
+    return events[0]["status"], b"".join(event.get("body", b"") for event in events)
+
+
+class AlbumExportTests(unittest.TestCase):
+    def setUp(self):
+        temporary = TemporaryDirectory()
+        self.addCleanup(temporary.cleanup)
+        self.root = Path(temporary.name)
+        self.title = 'May <Flowers> "2026"'
+        project = project_edits.create_project(self.root, self.title)
+        self.project = self.root / project["id"]
+
+    def test_empty_album(self):
+        preview = album_export.album_preview(self.project)
+        self.assertIn(b"Add photos or videos", preview.body)
+        self.assertIn("frame-ancestors 'self'", preview.headers["Content-Security-Policy"])
+        with self.assertRaises(HTTPException) as error:
+            album_export.start_export(self.project)
+        self.assertEqual(error.exception.status_code, 400)
+        with self.assertRaises(HTTPException) as error:
+            album_export.start_export(self.project, quality="unknown")
+        self.assertEqual(error.exception.status_code, 400)
+
+    def test_edited_mixed_album_exports_offline_with_audio_and_preserves_snapshot(self):
+        photo = self.root / "flower.png"
+        Image.new("RGBA", (64, 32), (180, 64, 40, 120)).save(photo)
+        clip = self.camera_clip((96, 64))
+        first, second = self.add_items(photo, clip)
+        settings = project_edits.DEFAULT_ADJUSTMENTS | {"brightness": 12, "warmth": 22, "rotation": 90}
+        project_media.update_item(self.project, first["id"], {
+            "title": "My little <garden>", "caption": "First line\nSecond line",
+            "style": "playful", "adjustments": settings,
+        })
+        project_media.update_item(self.project, second["id"], {
+            "title": "A moment in blue", "style": "artsy",
+            "adjustments": project_edits.DEFAULT_ADJUSTMENTS | {"saturation": -100},
+        })
+        project_media.reorder_items(self.project, [second["id"], first["id"]])
+
+        html = album_export.album_preview(self.project).body.decode()
+        self.assertIn("/album/assets/", html)
+        self.assertIn("My little &lt;garden&gt;", html)
+        self.assertLess(html.index("A moment in blue"), html.index("My little &lt;garden&gt;"))
+        preview = album_export.album_asset(self.project, first["id"])
+        self.assertEqual(preview.media_type, "image/png")
+        self.assertEqual(asyncio.run(read_file_prefix(preview)), (206, b"\x89PNG"))
+
+        job_id = self.start_job("full")
+        project_media.remove_item(self.project, first["id"])
+
+        status = self.wait_for_job(job_id)
+        self.assertEqual(status["quality"], "full")
+        self.assertEqual(status["completed"], 2)
+        self.assertEqual(status["total"], 2)
+
+        response = album_export.download_export(self.project, job_id)
+        self.assertEqual(response.media_type, "application/zip")
+        self.assertIn("-album.zip", response.headers["Content-Disposition"])
+        self.assertEqual(asyncio.run(read_file_prefix(response)), (206, b"PK\x03\x04"))
+        with ZipFile(response.path) as archive:
+            self.assertEqual(archive.testzip(), None)
+            offline = archive.read("index.html").decode()
+            self.assertIn("May &lt;Flowers&gt; &quot;2026&quot;", offline)
+            self.assertIn("First line\nSecond line", offline)
+            self.assertIn('class="playful"', offline)
+            self.assertIn('class="artsy"', offline)
+            self.assertIn('src="media/001.mp4"', offline)
+            self.assertIn('src="media/002.png"', offline)
+            self.assertNotIn("/api/", offline)
+            with Image.open(BytesIO(archive.read("media/001-poster.jpg"))) as poster:
+                self.assertEqual(poster.size, (96, 64))
+            with Image.open(BytesIO(archive.read("media/002.png"))) as image:
+                self.assertEqual(image.size, (32, 64))
+                self.assertEqual(image.mode, "RGBA")
+                self.assertEqual(image.getpixel((0, 0))[-1], 120)
+                self.assertNotEqual(image.getpixel((0, 0))[:3], (180, 64, 40))
+            exported_video = self.root / "exported.mp4"
+            exported_video.write_bytes(archive.read("media/001.mp4"))
+        audio = video_render.run(exported_video, ["-map", "0:a:0", "-f", "wav", "pipe:1"], timeout=20)
+        self.assertTrue(audio.startswith(b"RIFF"))
+        self.assertGreater(len(audio), 500)
+
+    def test_preview_zip_uses_smaller_renditions(self):
+        photo = self.root / "wide.jpg"
+        Image.new("RGB", (1800, 1200), (90, 150, 210)).save(photo)
+        clip = self.camera_clip((1440, 960))
+        self.add_items(photo, clip)
+
+        job_id = self.start_job("preview")
+        status = self.wait_for_job(job_id)
+        self.assertEqual(status["quality"], "preview")
+        response = album_export.download_export(self.project, job_id)
+        self.assertIn("-album-preview.zip", response.headers["Content-Disposition"])
+        self.assertEqual(asyncio.run(read_file_prefix(response)), (206, b"PK\x03\x04"))
+        with ZipFile(response.path) as archive:
+            self.assertIn('src="media/001.jpg"', archive.read("index.html").decode())
+            with Image.open(BytesIO(archive.read("media/001.jpg"))) as image:
+                self.assertEqual(image.size, (1200, 800))
+            preview_clip = self.root / "preview.mp4"
+            preview_clip.write_bytes(archive.read("media/002.mp4"))
+        frame = video_render.run(
+            preview_clip, ["-map", "0:v:0", "-frames:v", "1", "-c:v", "png", "-f", "image2pipe", "pipe:1"],
+            timeout=20,
+        )
+        with Image.open(BytesIO(frame)) as image:
+            self.assertEqual(image.width, 1280)
+            self.assertLess(image.height, 960)
+
+    def camera_clip(self, size):
+        path = self.root / "camera.mov"
+        width, height = size
+        subprocess.run([
+            imageio_ffmpeg.get_ffmpeg_exe(), "-hide_banner", "-loglevel", "error",
+            "-f", "lavfi", "-i", f"color=c=blue:s={width}x{height}:r=8:d=0.5",
+            "-f", "lavfi", "-i", "sine=frequency=440:sample_rate=44100:duration=0.5",
+            "-c:v", "mpeg4", "-c:a", "pcm_s16le", str(path),
+        ], check=True, timeout=20)
+        return path
+
+    def add_items(self, photo, clip):
+        sources = [
+            ({"id": str(index), "kind": kind, "name": path.name, "extension": path.suffix,
+              "size": path.stat().st_size}, path)
+            for index, (path, kind) in enumerate(((photo, "image"), (clip, "video")))
+        ]
+        return project_media.add_items(self.project, sources)["items"]
+
+    def start_job(self, quality):
+        start = album_export.start_export(self.project, quality=quality)
+        self.assertEqual(start.status_code, 202)
+        job_id = json.loads(start.body)["id"]
+        self.addCleanup(self.clear_job, job_id)
+        return job_id
+
+    def wait_for_job(self, job_id):
+        stop = time.monotonic() + 20
+        while time.monotonic() < stop:
+            status = json.loads(album_export.export_status(self.project, job_id).body)
+            if status["state"] in ("ready", "failed"):
+                self.assertEqual(status["state"], "ready", status.get("error"))
+                return status
+            time.sleep(0.02)
+        self.fail("Export timed out.")
+
+    @staticmethod
+    def clear_job(job_id):
+        with album_export.JOBS_LOCK:
+            album_export.remove_job(album_export.JOBS[job_id])

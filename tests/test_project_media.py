@@ -1,0 +1,175 @@
+import asyncio
+import unittest
+from concurrent.futures import ThreadPoolExecutor
+from io import BytesIO
+from pathlib import Path
+from tempfile import TemporaryDirectory
+from threading import Event
+from unittest.mock import patch
+
+from PIL import Image
+from starlette.exceptions import HTTPException
+
+from backend import project_edits, project_media
+
+
+def read_response(response, headers=None):
+    events = []
+
+    async def receive():
+        await asyncio.Future()
+
+    async def send(event):
+        events.append(event)
+
+    scope = {"type": "http", "method": "GET", "headers": headers or [], "asgi": {"spec_version": "2.4"}}
+    asyncio.run(response(scope, receive, send))
+    return events[0]["status"], b"".join(event["body"] for event in events if event["type"] == "http.response.body")
+
+
+class ProjectMediaTest(unittest.TestCase):
+    def setUp(self):
+        temporary = TemporaryDirectory()
+        self.addCleanup(temporary.cleanup)
+        self.root = Path(temporary.name)
+        project = project_edits.create_project(self.root / "projects", "Sunday walk")
+        self.project = self.root / "projects" / project["id"]
+
+    def source(self, name, kind="image"):
+        path = self.root / name
+        if kind == "image":
+            Image.new("RGB", (60, 40), "tomato").save(path)
+        else:
+            path.write_bytes(b"original video bytes")
+        return {"id": name, "name": name, "extension": path.suffix, "kind": kind, "size": path.stat().st_size}, path
+
+    def test_project_keeps_its_own_media_and_metadata(self):
+        self.assertEqual(project_media.list_items(self.project), [])
+        photo = self.source("coffee.png")
+        video = self.source("seaside.mov", kind="video")
+        result = project_media.add_items(self.project, [photo, video, photo])
+        self.assertEqual(result["added"], 2)
+        first, second = result["items"]
+        self.assertEqual(project_media.add_items(self.project, [video, photo])["added"], 0)
+        original_photo = project_media.original_path(self.project, first)
+        self.assertEqual(original_photo.read_bytes(), photo[1].read_bytes())
+        photo[1].unlink()
+
+        settings = dict(first["adjustments"], crop="square", brightness=8)
+        revised = project_media.update_item(self.project, first["id"], {
+            "title": "  Morning cocoa  ", "caption": "Harbor café\r\nAfter the rain", "style": "playful",
+            "adjustments": settings,
+        })
+        self.assertEqual(revised["title"], "Morning cocoa")
+        self.assertEqual(revised["caption"], "Harbor café\nAfter the rain")
+        self.assertNotEqual(first["previewUrl"], revised["previewUrl"])
+        status, data = read_response(project_media.preview_response(self.project, revised))
+        self.assertEqual(status, 200)
+        with Image.open(BytesIO(data)) as preview:
+            self.assertEqual(preview.size, (40, 40))
+
+        reversed_ids = [second["id"], first["id"]]
+        self.assertEqual(project_media.reorder_items(self.project, reversed_ids), [second, revised])
+        with self.assertRaises(HTTPException) as conflict:
+            project_media.reorder_items(self.project, [first["id"]])
+        self.assertEqual(conflict.exception.status_code, 409)
+        self.assertEqual(project_media.list_items(self.project), [second, revised])
+
+        with project_media.snapshot(self.project) as snapshot:
+            self.assertEqual([item for item, _ in snapshot], [second, revised])
+            self.assertEqual(project_media.remove_item(self.project, second["id"]), [revised])
+            self.assertEqual(snapshot[0][1].read_bytes(), video[1].read_bytes())
+        self.assertEqual(project_media.list_items(self.project), [revised])
+
+    def test_batch_failure_does_not_publish_partial_copies(self):
+        photo = self.source("moss.png")
+        other = self.source("fern.png")
+        other[1].unlink()
+        with patch.object(project_media.LOG, "warning"), self.assertRaises(HTTPException) as failure:
+            project_media.add_items(self.project, [photo, other])
+        self.assertEqual(failure.exception.status_code, 409)
+        self.assertEqual(project_media.list_items(self.project), [])
+        self.assertEqual(list((self.project / "items").iterdir()), [])
+
+    def test_concurrent_adds_deduplicate_source_copies(self):
+        photo = self.source("forest.png")
+        with ThreadPoolExecutor(max_workers=2) as workers:
+            first = workers.submit(project_media.add_items, self.project, [photo])
+            second = workers.submit(project_media.add_items, self.project, [photo])
+            results = [first.result(), second.result()]
+        self.assertEqual(sorted(result["added"] for result in results), [0, 1])
+        self.assertEqual(results[0]["items"], results[1]["items"])
+        item, = project_media.list_items(self.project)
+        self.assertEqual(list((self.project / "items").iterdir()), [project_media.original_path(self.project, item).parent])
+
+    def test_preview_pruning_waits_for_an_active_response_and_keeps_one_prior(self):
+        video = self.source("bird.mov", kind="video")
+        item, = project_media.add_items(self.project, [video])["items"]
+
+        def encode(_source, target, settings, **_options):
+            target.write_bytes(b"fake MP4 " + bytes([settings["brightness"]]))
+
+        with patch.object(project_media.video_render, "encode", side_effect=encode):
+            active = project_media.preview_response(self.project, item)
+            old_revision = item["previewUrl"].split("v=")[1]
+            for brightness in (5, 10):
+                item = project_media.update_item(self.project, item["id"], {
+                    "adjustments": dict(item["adjustments"], brightness=brightness),
+                })
+                response = project_media.preview_response(self.project, item)
+                self.assertEqual(read_response(response), (200, b"fake MP4 " + bytes([brightness])))
+            self.assertTrue(active.path.is_file())
+            old_range = project_media.preview_response(self.project, item, requested_revision=old_revision)
+            self.assertEqual(read_response(old_range, [(b"range", b"bytes=9-9")]), (206, b"\x00"))
+            self.assertEqual(read_response(active, [(b"range", b"bytes=5-7")]), (206, b"MP4"))
+            self.assertFalse(active.path.exists())
+            with self.assertRaises(HTTPException) as expired:
+                project_media.preview_response(self.project, item, requested_revision=old_revision)
+            self.assertEqual(expired.exception.status_code, 404)
+        self.assertEqual(len(list(response.path.parent.glob("preview-*.mp4"))), 2)
+
+    def test_stale_render_is_discarded_when_new_adjustments_are_saved(self):
+        photo = self.source("lake.png")
+        item, = project_media.add_items(self.project, [photo])["items"]
+        entered = Event()
+        resume = Event()
+        write_preview = project_media.write_preview
+
+        def pause_old_render(source, target, settings, thumbnail):
+            if not settings["brightness"]:
+                entered.set()
+                self.assertTrue(resume.wait(timeout=5))
+            write_preview(source, target, settings, thumbnail)
+
+        with patch.object(project_media, "write_preview", side_effect=pause_old_render), ThreadPoolExecutor() as workers:
+            running = workers.submit(project_media.preview_response, self.project, item, thumbnail=True)
+            try:
+                self.assertTrue(entered.wait(timeout=5))
+                latest = project_media.update_item(self.project, item["id"], {
+                    "adjustments": dict(item["adjustments"], brightness=50),
+                })
+            finally:
+                resume.set()
+            response = running.result(timeout=5)
+
+        self.assertIn(latest["thumbnailUrl"].split("v=")[1], response.path.name)
+        self.assertEqual(list(response.path.parent.glob("thumbnail-*.png")), [response.path])
+        self.assertEqual(read_response(response)[0], 200)
+        renamed = project_media.update_item(self.project, item["id"], {
+            "adjustments": dict(latest["adjustments"], preset="custom"),
+        })
+        self.assertEqual(latest["thumbnailUrl"], renamed["thumbnailUrl"])
+
+    def test_removing_an_item_waits_for_the_original_download(self):
+        source = self.source("rocks.png")
+        item, = project_media.add_items(self.project, [source])["items"]
+        original = project_media.original_path(self.project, item)
+        response = project_media.MediaFileResponse(original)
+        self.assertEqual(project_media.remove_item(self.project, item["id"]), [])
+        self.assertTrue(original.exists())
+        self.assertEqual(read_response(response), (200, source[1].read_bytes()))
+        self.assertFalse(original.parent.exists())
+
+
+if __name__ == "__main__":
+    unittest.main()

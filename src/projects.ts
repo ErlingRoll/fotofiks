@@ -19,9 +19,11 @@ export interface ImageAdjustments {
   brightness: number
   contrast: number
   saturation: number
+  warmth: number
   rotation: number
   flip: boolean
   crop: 'original' | 'square' | 'landscape' | 'portrait'
+  preset: 'original' | 'clean' | 'golden' | 'film' | 'noir' | 'vivid' | 'custom'
 }
 
 const activeProjectKey = 'fotofix.active-project'
@@ -43,34 +45,19 @@ export function saveActiveProject(project: Project | null) {
   }
 }
 
-function jsonRequest(body: object, signal?: AbortSignal): RequestInit {
-  return {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify(body),
-    signal,
-  }
-}
-
 export async function listProjects(signal: AbortSignal): Promise<Project[]> {
   return readResponse(await fetch('/api/projects', { signal }), 'Could not load projects.')
 }
 
 export async function createProject(name: string): Promise<Project> {
-  return readResponse(await fetch('/api/projects', jsonRequest({ name })), 'Could not create the project.')
+  const response = await fetch('/api/projects', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ name }),
+  })
+  return readResponse(response, 'Could not create the project.')
 }
 
 export async function listProjectEdits(projectId: string, signal: AbortSignal): Promise<ImageEdit[]> {
   return readResponse(await fetch(`/api/projects/${projectId}/edits`, { signal }), 'Could not load saved edits.')
-}
-
-export async function previewImageEdit(projectId: string, sourceId: string, adjustments: ImageAdjustments, signal: AbortSignal) {
-  const response = await fetch(`/api/projects/${projectId}/preview`, jsonRequest({ sourceId, adjustments }, signal))
-  if (!response.ok) await readResponse(response, 'Could not preview this edit.')
-  return response.blob()
-}
-
-export async function saveImageEdit(projectId: string, sourceId: string, adjustments: ImageAdjustments): Promise<ImageEdit> {
-  const response = await fetch(`/api/projects/${projectId}/edits`, jsonRequest({ sourceId, adjustments }))
-  return readResponse(response, 'Could not save this edit.')
 }

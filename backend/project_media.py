@@ -1,0 +1,374 @@
+import hashlib
+import json
+import logging
+import os
+import re
+import shutil
+import sqlite3
+from collections import Counter
+from collections.abc import Iterator
+from contextlib import closing, contextmanager
+from io import BytesIO
+from pathlib import Path
+from tempfile import TemporaryDirectory
+from threading import Lock
+from unicodedata import category, normalize
+from uuid import uuid4
+from weakref import WeakValueDictionary
+
+from starlette.exceptions import HTTPException
+from starlette.responses import FileResponse
+
+from . import project_edits, video_render
+
+
+LOG = logging.getLogger(__name__)
+STYLES = {"classic", "playful", "artsy"}
+RAW_PREVIEW = "raw-preview.jpg"
+_preview_locks = WeakValueDictionary()
+_preview_locks_guard = Lock()
+_files_guard = Lock()
+_active_files: Counter[Path] = Counter()
+_pending_cleanup: set[Path] = set()
+
+
+def connect(project: Path) -> sqlite3.Connection:
+    return sqlite3.connect(project / "items.sqlite3", timeout=120)
+
+
+@contextmanager
+def transaction(project: Path) -> Iterator[sqlite3.Connection]:
+    with closing(connect(project)) as database, database:
+        database.execute("""
+            CREATE TABLE IF NOT EXISTS items (
+                id TEXT PRIMARY KEY,
+                source_id TEXT UNIQUE NOT NULL,
+                position INTEGER NOT NULL,
+                record TEXT NOT NULL
+            )
+        """)
+        database.execute("BEGIN IMMEDIATE")
+        yield database
+
+
+def load_items(database: sqlite3.Connection) -> list[dict]:
+    return [json.loads(record) for (record,) in database.execute("SELECT record FROM items ORDER BY position, id")]
+
+
+def load_item(database: sqlite3.Connection, item_id: str) -> dict:
+    entry = database.execute("SELECT record FROM items WHERE id = ?", (item_id,)).fetchone()
+    if entry is None:
+        raise HTTPException(404, "Project item not found.")
+    return json.loads(entry[0])
+
+
+def edit_fingerprint(settings: dict) -> str:
+    values = {key: value for key, value in settings.items() if key != "preset"}
+    encoded = json.dumps(values, sort_keys=True, separators=(",", ":")).encode()
+    return hashlib.sha256(encoded).hexdigest()[:24]
+
+
+def display_item(item: dict) -> dict:
+    base = f'/api/projects/{item["projectId"]}/items/{item["id"]}'
+    revision = edit_fingerprint(item["adjustments"])
+    return {
+        **item,
+        "previewUrl": f"{base}/preview?v={revision}",
+        "thumbnailUrl": f"{base}/thumbnail?v={revision}",
+        "originalUrl": f"{base}/original",
+    }
+
+
+def list_items(project: Path) -> list[dict]:
+    if not (project / "items.sqlite3").is_file():
+        return []
+    # A newly created database has no schema until the first writer initializes it.
+    with closing(connect(project)) as database:
+        if not database.execute("SELECT 1 FROM sqlite_master WHERE name = 'items'").fetchone():
+            return []
+        return [display_item(item) for item in load_items(database)]
+
+
+def get_item(project: Path, item_id: str) -> dict:
+    if not (project / "items.sqlite3").is_file():
+        raise HTTPException(404, "Project item not found.")
+    with closing(connect(project)) as database:
+        if not database.execute("SELECT 1 FROM sqlite_master WHERE name = 'items'").fetchone():
+            raise HTTPException(404, "Project item not found.")
+        return display_item(load_item(database, item_id))
+
+
+def original_path(project: Path, item: dict) -> Path:
+    return project / "items" / item["id"] / f'original{item["extension"]}'
+
+
+def add_items(project: Path, sources: list[tuple[dict, Path]]) -> dict:
+    root = project / "items"
+    published = []
+    try:
+        root.mkdir(exist_ok=True)
+        with transaction(project) as database, TemporaryDirectory(dir=root) as temporary:
+            present = {row[0] for row in database.execute("SELECT source_id FROM items")}
+            position, = database.execute("SELECT COALESCE(MAX(position), -1) + 1 FROM items").fetchone()
+            for source, original in sources:
+                if source["id"] in present:
+                    continue
+                item = {
+                    "id": uuid4().hex,
+                    "projectId": project.name,
+                    "sourceId": source["id"],
+                    "name": source["name"],
+                    "extension": source["extension"],
+                    "kind": source["kind"],
+                    "size": source["size"],
+                    "title": "",
+                    "caption": "",
+                    "style": "classic",
+                    "adjustments": project_edits.DEFAULT_ADJUSTMENTS.copy(),
+                }
+                destination = original_path(project, item)
+                staged = Path(temporary) / item["id"]
+                staged.mkdir()
+                shutil.copyfile(original, staged / destination.name)
+                raw_preview = original.with_name(RAW_PREVIEW)
+                if original.suffix == ".arw" and raw_preview.is_file():
+                    shutil.copyfile(raw_preview, staged / RAW_PREVIEW)
+                staged.rename(destination.parent)
+                published.append(destination.parent)
+                database.execute("INSERT INTO items VALUES (?, ?, ?, ?)", (
+                    item["id"], item["sourceId"], position, json.dumps(item, ensure_ascii=False),
+                ))
+                present.add(source["id"])
+                position += 1
+            items = [display_item(item) for item in load_items(database)]
+    except OSError as error:
+        for directory in published:
+            shutil.rmtree(directory, ignore_errors=True)
+        LOG.warning("Could not copy media into project %s", project.name, exc_info=True)
+        raise HTTPException(409, "Could not copy these files. Check that they are available and there is enough disk space.") from error
+    except Exception:
+        for directory in published:
+            shutil.rmtree(directory, ignore_errors=True)
+        raise
+    return {"items": items, "added": len(published)}
+
+
+def read_text(body: dict, key: str, limit: int) -> str:
+    text = body[key]
+    if not isinstance(text, str):
+        raise HTTPException(400, f"Enter a {key} with up to {limit} characters.")
+    text = normalize("NFC", text.replace("\r\n", "\n").replace("\r", "\n").strip())
+    if key == "title":
+        text = " ".join(text.split())
+    if len(text) > limit or any(character != "\n" and category(character) in ("Cc", "Cs") for character in text):
+        raise HTTPException(400, f"Enter a {key} with up to {limit} characters.")
+    return text
+
+
+def update_item(project: Path, item_id: str, body: dict) -> dict:
+    changes = {}
+    for key, limit in (("title", 120), ("caption", 1000)):
+        if key in body:
+            changes[key] = read_text(body, key, limit)
+    if "style" in body:
+        style = body["style"]
+        if not isinstance(style, str) or style not in STYLES:
+            raise HTTPException(400, "Choose a valid text style.")
+        changes["style"] = style
+    if "adjustments" in body:
+        changes["adjustments"] = project_edits.read_adjustments(body)
+    if not changes:
+        raise HTTPException(400, "Choose something to update.")
+    with transaction(project) as database:
+        item = load_item(database, item_id)
+        item.update(changes)
+        database.execute("UPDATE items SET record = ? WHERE id = ?", (json.dumps(item, ensure_ascii=False), item_id))
+    return display_item(item)
+
+
+def reorder_items(project: Path, item_ids: object) -> list[dict]:
+    if not isinstance(item_ids, list) or not all(isinstance(item_id, str) for item_id in item_ids):
+        raise HTTPException(400, "Send the project items in their new order.")
+    with transaction(project) as database:
+        items = {item["id"]: item for item in load_items(database)}
+        if len(item_ids) != len(items) or set(item_ids) != items.keys():
+            raise HTTPException(409, "The project items changed. Reload the project and try again.")
+        database.executemany("UPDATE items SET position = ? WHERE id = ?", enumerate(item_ids))
+        return [display_item(items[item_id]) for item_id in item_ids]
+
+
+def remove_item(project: Path, item_id: str) -> list[dict]:
+    with transaction(project) as database:
+        item = load_item(database, item_id)
+        database.execute("DELETE FROM items WHERE id = ?", (item_id,))
+        remaining = [display_item(other) for other in load_items(database)]
+    with _files_guard:
+        cleanup_when_idle(original_path(project, item).parent)
+    return remaining
+
+
+def pin_file(source: Path, destination: Path) -> None:
+    try:
+        os.link(source, destination)
+    except OSError:
+        shutil.copyfile(source, destination)
+
+
+@contextmanager
+def snapshot(project: Path) -> Iterator[list[tuple[dict, Path]]]:
+    with TemporaryDirectory(dir=project) as temporary:
+        originals = []
+        with transaction(project) as database:
+            for item in load_items(database):
+                source = original_path(project, item)
+                pinned = Path(temporary) / f'{item["id"]}{source.suffix}'
+                pin_file(source, pinned)
+                originals.append((display_item(item), pinned))
+        yield originals
+
+
+def photo_preview_source(source: Path) -> Path:
+    raw_preview = source.with_name(RAW_PREVIEW)
+    if source.suffix == ".arw" and raw_preview.is_file():
+        return raw_preview
+    return source
+
+
+def pin_source(project: Path, item: dict, temporary: Path) -> Path:
+    original = original_path(project, item)
+    with transaction(project) as database:
+        load_item(database, item["id"])
+        source = photo_preview_source(original)
+        pinned = temporary / source.name
+        pin_file(source, pinned)
+    return pinned
+
+
+def render_draft(project: Path, item: dict, settings: dict) -> tuple[bytes, str]:
+    with TemporaryDirectory(dir=project) as temporary:
+        source = pin_source(project, item, Path(temporary))
+        if item["kind"] == "video":
+            return video_render.poster(source, settings), "image/jpeg"
+        output = BytesIO()
+        with project_edits.render(source, settings, preview=True) as image:
+            image.save(output, "PNG", compress_level=1)
+        return output.getvalue(), "image/png"
+
+
+def preview_lock(path: Path):
+    with _preview_locks_guard:
+        lock = _preview_locks.get(path)
+        if lock is None:
+            lock = Lock()
+            _preview_locks[path] = lock
+        return lock
+
+
+def cleanup_when_idle(path: Path) -> None:
+    # Called with _files_guard held, including the check before deleting.
+    directory = path.is_dir()
+    if path in _active_files or (directory and any(file.parent == path for file in _active_files)):
+        _pending_cleanup.add(path)
+        return
+    _pending_cleanup.discard(path)
+    try:
+        if directory:
+            shutil.rmtree(path)
+        else:
+            path.unlink(missing_ok=True)
+    except OSError:
+        # A file opened outside this process can still prevent removal on Windows.
+        LOG.debug("Could not clean up project media %s", path.name, exc_info=True)
+
+
+class MediaFileResponse(FileResponse):
+    def __init__(self, path: Path, **options):
+        super().__init__(path, **options)
+        with _files_guard:
+            if not path.is_file():
+                raise HTTPException(404, "Project file not found.")
+            _active_files[path] += 1
+
+    async def __call__(self, scope, receive, send) -> None:
+        try:
+            await super().__call__(scope, receive, send)
+        finally:
+            with _files_guard:
+                _active_files[self.path] -= 1
+                if _active_files[self.path] == 0:
+                    del _active_files[self.path]
+                    for pending in (self.path, self.path.parent):
+                        if pending in _pending_cleanup:
+                            cleanup_when_idle(pending)
+
+
+def prune_previews(path: Path, kind: str) -> None:
+    with _files_guard:
+        prior = sorted(
+            (candidate for candidate in path.parent.glob(f"{kind}-*{path.suffix}") if candidate != path),
+            key=lambda candidate: candidate.stat().st_mtime_ns,
+            reverse=True,
+        )
+        for retained in [path, *prior[:1]]:
+            _pending_cleanup.discard(retained)
+        for expired in prior[1:]:
+            cleanup_when_idle(expired)
+
+
+def write_preview(source: Path, staged: Path, settings: dict, thumbnail: bool) -> None:
+    if staged.suffix == ".jpg":
+        staged.write_bytes(video_render.poster(source, settings))
+    elif staged.suffix == ".mp4":
+        video_render.encode(source, staged, settings, preview=True)
+    else:
+        with project_edits.render(source, settings, preview=True) as image:
+            if thumbnail:
+                image.thumbnail((280, 280))
+            image.save(staged, "PNG", compress_level=1)
+
+
+def preview_response(
+    project: Path, item: dict, *, thumbnail: bool = False,
+    headers: dict | None = None, requested_revision: str | None = None,
+) -> FileResponse:
+    video = item["kind"] == "video"
+    extension = (".jpg" if thumbnail else ".mp4") if video else ".png"
+    kind = "thumbnail" if thumbnail else "preview"
+    directory = original_path(project, item).parent
+    media_type = {".jpg": "image/jpeg", ".mp4": "video/mp4", ".png": "image/png"}[extension]
+    with preview_lock(directory / kind):
+        while True:
+            with transaction(project) as database:
+                settings = load_item(database, item["id"])["adjustments"]
+                revision = edit_fingerprint(settings)
+                path = directory / f"{kind}-{revision}{extension}"
+                if requested_revision is not None and requested_revision != revision:
+                    if re.fullmatch(r"[0-9a-f]{24}", requested_revision):
+                        prior = directory / f"{kind}-{requested_revision}{extension}"
+                        return MediaFileResponse(prior, media_type=media_type, headers=headers)
+                    raise HTTPException(404, "Preview version not found.")
+                if path.is_file():
+                    prune_previews(path, kind)
+                    return MediaFileResponse(path, media_type=media_type, headers=headers)
+            with TemporaryDirectory(dir=project) as temporary:
+                source = pin_source(project, item, Path(temporary))
+                staged = Path(temporary) / path.name
+                write_preview(source, staged, settings, thumbnail)
+                with transaction(project) as database:
+                    current = load_item(database, item["id"])["adjustments"]
+                    if edit_fingerprint(current) != revision:
+                        continue
+                    staged.replace(path)
+                    prune_previews(path, kind)
+                    return MediaFileResponse(path, media_type=media_type, headers=headers)
+
+
+def library_video_preview(directory: Path, source: Path) -> Path:
+    path = directory / "browser-preview.mp4"
+    with preview_lock(path):
+        if not path.is_file():
+            with TemporaryDirectory(dir=directory) as temporary:
+                staged = Path(temporary) / path.name
+                video_render.encode(source, staged, preview=True)
+                staged.replace(path)
+    return path
