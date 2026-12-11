@@ -1,4 +1,4 @@
-import { useEffect, useState, type FormEvent } from 'react'
+import { useEffect, useRef, useState, type FormEvent } from 'react'
 import { LuPlus as Plus } from 'react-icons/lu'
 import { createProject, listProjectEdits, listProjects, readActiveProject, type ImageEdit, type Project } from './projects'
 
@@ -16,6 +16,7 @@ export function ProjectPicker({ selected, disabled, saving, onSavingChange, onSe
   const [creating, setCreating] = useState(false)
   const [name, setName] = useState('')
   const [createError, setCreateError] = useState('')
+  const createButton = useRef<HTMLButtonElement>(null)
 
   useEffect(() => {
     const controller = new AbortController()
@@ -30,6 +31,13 @@ export function ProjectPicker({ selected, disabled, saving, onSavingChange, onSe
     return () => controller.abort()
   }, [attempt, onSelect])
 
+  function closeCreateForm() {
+    setCreating(false)
+    setName('')
+    setCreateError('')
+    createButton.current?.focus()
+  }
+
   async function submitProject(event: FormEvent<HTMLFormElement>) {
     event.preventDefault()
     if (saving || disabled || !name.trim()) return
@@ -39,8 +47,7 @@ export function ProjectPicker({ selected, disabled, saving, onSavingChange, onSe
       const project = await createProject(name)
       setProjects((current) => [...(current ?? []), project].sort((a, b) => a.name.localeCompare(b.name)))
       onCreated(project)
-      setCreating(false)
-      setName('')
+      closeCreateForm()
     } catch (error) {
       setCreateError(error instanceof Error ? error.message : 'Could not create the project.')
     } finally {
@@ -49,21 +56,26 @@ export function ProjectPicker({ selected, disabled, saving, onSavingChange, onSe
   }
 
   return (
-    <div className="project-controls">
-      <label className="project-field">
-        <span>Project</span>
-        <select className="field" value={selected?.id ?? ''} disabled={!projects || saving || disabled}
-          onChange={(event) => onSelect(projects?.find(({ id }) => id === event.target.value) ?? null)}>
-          <option value="">{!projects && !loadError ? 'Loading projects…' : 'No project selected'}</option>
-          {projects?.map((project) => <option key={project.id} value={project.id}>{project.name}</option>)}
-        </select>
-      </label>
-      <button className="button button-secondary project-create" type="button" disabled={!projects || creating || disabled}
-        onClick={() => setCreating(true)}>
-        <Plus size={15} aria-hidden="true" /> New project
+    <div className="project-picker" onKeyDown={(event) => {
+      if (event.key === 'Escape' && creating && !saving) closeCreateForm()
+    }}>
+      <select className="field" aria-label="Active project" title={selected?.name} value={selected?.id ?? ''}
+        disabled={!projects || saving || disabled}
+        onChange={(event) => onSelect(projects?.find(({ id }) => id === event.target.value) ?? null)}>
+        <option value="">{loadError ? 'Projects unavailable' : projects ? 'No project selected' : 'Loading projects…'}</option>
+        {projects?.map((project) => <option key={project.id} value={project.id}>{project.name}</option>)}
+      </select>
+      <button className="button button-secondary project-create" ref={createButton} type="button" aria-label="New project"
+        title="New project" aria-expanded={creating} disabled={!projects || disabled} aria-disabled={saving || undefined}
+        onClick={() => {
+          if (saving) return
+          if (creating) closeCreateForm()
+          else setCreating(true)
+        }}>
+        <Plus size={15} aria-hidden="true" /> <span>New project</span>
       </button>
       {loadError && (
-        <div className="project-feedback" role="alert">
+        <div className="project-popover project-feedback" role="alert">
           {loadError}{' '}
           <button className="text-accent hover:underline" type="button" onClick={() => {
             setLoadError('')
@@ -72,16 +84,12 @@ export function ProjectPicker({ selected, disabled, saving, onSavingChange, onSe
         </div>
       )}
       {creating && (
-        <form className="project-form" onSubmit={submitProject}>
+        <form className="project-popover project-form" aria-label="New project" onSubmit={submitProject}>
           <input className="field" aria-label="Project name" placeholder="Name your project" value={name}
             autoFocus required maxLength={64} disabled={saving || disabled}
             onChange={(event) => setName(event.target.value)} />
           <button className="button button-primary" disabled={saving || disabled || !name.trim()}>Create project</button>
-          <button className="button button-secondary" type="button" disabled={saving} onClick={() => {
-            setCreating(false)
-            setName('')
-            setCreateError('')
-          }}>Cancel</button>
+          <button className="button button-secondary" type="button" disabled={saving} onClick={closeCreateForm}>Cancel</button>
           {createError && <p className="project-feedback" role="alert">{createError}</p>}
         </form>
       )}
@@ -114,7 +122,7 @@ export function ProjectEditPicker({ project, selected, onSelect }: {
   if (!edits?.length && !loadError) return null
 
   return (
-    <div className="project-controls">
+    <section className="inspector-section" aria-label="Saved edits">
       <label className="project-field">
         <span>Saved edits</span>
         <select className="field" value={selected?.id ?? ''} disabled={!edits?.length}
@@ -132,6 +140,6 @@ export function ProjectEditPicker({ project, selected, onSelect }: {
           }}>Try again</button>
         </div>
       )}
-    </div>
+    </section>
   )
 }

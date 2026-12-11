@@ -518,14 +518,18 @@ export default function App() {
           <span className="brand-mark"><Aperture size={19} strokeWidth={2.3} aria-hidden="true" /></span>
           Fotofix
         </h1>
-        <nav className="workspace-nav" aria-label="Workspace">
-          <button type="button" aria-current={view === 'library' ? 'page' : undefined} onClick={() => setView('library')}>
-            <Images size={16} aria-hidden="true" /> Library
-          </button>
-          <button type="button" aria-current={view === 'project' ? 'page' : undefined} onClick={() => setView('project')}>
-            <PanelsTopLeft size={16} aria-hidden="true" /> Project
-          </button>
-        </nav>
+        <div className="workspace-switcher">
+          <nav className="workspace-nav" aria-label="Workspace">
+            <button type="button" aria-current={view === 'library' ? 'page' : undefined} onClick={() => setView('library')}>
+              <Images size={16} aria-hidden="true" /> Library
+            </button>
+            <button type="button" aria-current={view === 'project' ? 'page' : undefined} onClick={() => setView('project')}>
+              <PanelsTopLeft size={16} aria-hidden="true" /> Project
+            </button>
+          </nav>
+          <ProjectPicker selected={project} disabled={working} saving={creatingProject} onSavingChange={setCreatingProject}
+            onSelect={chooseProject} onCreated={handleProjectCreated} />
+        </div>
         <div className="import-controls">
           <button type="button" className="button button-primary" disabled={Boolean(progress)}
             onClick={() => fileInput.current?.click()}>
@@ -706,12 +710,8 @@ export default function App() {
       </main>
 
       <aside className="inspector" aria-label="Workspace controls">
-        <section className="inspector-project" aria-label="Projects">
-          <ProjectPicker selected={project} disabled={working} saving={creatingProject} onSavingChange={setCreatingProject}
-            onSelect={chooseProject} onCreated={handleProjectCreated} />
-          {project && view === 'project' && <ProjectEditPicker key={project.id} project={project} selected={selectedEdit}
-            onSelect={setSelectedEdit} />}
-        </section>
+        {project && view === 'project' && <ProjectEditPicker key={project.id} project={project} selected={selectedEdit}
+          onSelect={setSelectedEdit} />}
         {view === 'library' && (
           <>
             <section className="inspector-section" aria-label="Library selection">
