@@ -3,6 +3,7 @@ import json
 import logging
 import os
 import re
+import sqlite3
 from contextlib import contextmanager
 from datetime import datetime, timezone
 from functools import lru_cache
@@ -12,6 +13,7 @@ from struct import error as StructError
 from tempfile import TemporaryDirectory
 from threading import Lock
 from unicodedata import category, normalize
+from uuid import uuid4
 
 import anyio
 from PIL import ExifTags, Image, ImageOps
@@ -139,8 +141,10 @@ def library_item(item: dict, labels: dict, placements: dict) -> dict:
 
 def save_import(staged: Path, item_id: str, name: str, extension: str, size: int, folder_id: str | None) -> dict:
     destination = LIBRARY / item_id
-    if destination.exists():
-        return {"item": read_item(destination), "duplicate": True}
+    with library_folders.write_transaction(LIBRARY) as database:
+        library_folders.require_folder(LIBRARY, folder_id, database=database)
+        if destination.exists():
+            return {"item": read_item(destination), "duplicate": True}
 
     kind = "image" if extension in IMAGES else "video"
     original = staged / f"original{extension}"
@@ -173,19 +177,28 @@ def save_import(staged: Path, item_id: str, name: str, extension: str, size: int
         "thumbnailUrl": f"/api/media/{item_id}/thumbnail" if thumbnail.is_file() else None,
     }
     (staged / "item.json").write_text(json.dumps(item, ensure_ascii=False), encoding="utf-8")
-    try:
-        staged.rename(destination)
-    except OSError:
+    with library_folders.write_transaction(LIBRARY) as database:
+        library_folders.require_folder(LIBRARY, folder_id, database=database)
         if destination.exists():
             return {"item": read_item(destination), "duplicate": True}
-        raise
+        staged.rename(destination)
     return {"item": item, "duplicate": False}
+
+
+def media_records():
+    for path in LIBRARY.glob("*/item.json"):
+        if re.fullmatch(r"[0-9a-f]{64}", path.parent.name):
+            try:
+                yield read_item(path.parent)
+            except FileNotFoundError:
+                # A concurrent delete may have moved this record to trash.
+                continue
 
 
 def list_media(_request: Request) -> JSONResponse:
     labels = organization.media_labels(LIBRARY)
     placements = library_folders.placements(LIBRARY)
-    items = [library_item(read_item(path.parent), labels, placements) for path in LIBRARY.glob("*/item.json")]
+    items = [library_item(item, labels, placements) for item in media_records()]
     items.sort(key=lambda item: item["importedAt"], reverse=True)
     return JSONResponse(items)
 
@@ -195,8 +208,7 @@ def list_library_folders(_request: Request) -> JSONResponse:
 
 
 def create_folder(body: dict) -> dict:
-    parent = library_folders.require_folder(LIBRARY, body.get("parentId"))
-    return library_folders.create_folder(LIBRARY, parent, body.get("name"))
+    return library_folders.create_folder(LIBRARY, body.get("parentId"), body.get("name"))
 
 
 async def create_library_folder(request: Request) -> JSONResponse:
@@ -205,21 +217,100 @@ async def create_library_folder(request: Request) -> JSONResponse:
 
 
 def move_to_folder(body: dict) -> None:
-    item_ids = body.get("itemIds")
-    if not isinstance(item_ids, list) or not item_ids or not all(isinstance(item_id, str) for item_id in item_ids):
-        raise HTTPException(400, "Select at least one file.")
+    item_ids = requested_media_ids(body)
     if "folderId" not in body:
         raise HTTPException(400, "Choose a library folder.")
-    folder_id = library_folders.require_folder(LIBRARY, body["folderId"])
-    item_ids = list(dict.fromkeys(item_ids))
-    for item_id in item_ids:
-        media_directory(item_id)
-    library_folders.move_media(LIBRARY, item_ids, folder_id)
+    with library_folders.write_transaction(LIBRARY) as database:
+        folder_id = library_folders.require_folder(LIBRARY, body["folderId"], database=database)
+        for item_id in item_ids:
+            media_directory(item_id)
+        library_folders.move_media(database, item_ids, folder_id)
 
 
 async def move_library_media(request: Request) -> Response:
     await run_in_threadpool(move_to_folder, await library_folders.read_payload(request))
     return Response(status_code=204)
+
+
+def requested_media_ids(body: dict) -> list[str]:
+    item_ids = body.get("itemIds")
+    if not isinstance(item_ids, list) or not item_ids or not all(isinstance(item_id, str) for item_id in item_ids):
+        raise HTTPException(400, "Select at least one file.")
+    return list(dict.fromkeys(item_ids))
+
+
+def trash_library_entries(database: sqlite3.Connection, folders: list[dict], files: dict) -> None:
+    directories = [media_directory(item_id) for item_id in files]
+    trash = LIBRARY / ".trash" / uuid4().hex
+    manifest = trash / "deleted.json"
+    moved = []
+    created = False
+    try:
+        trash.mkdir(parents=True)
+        created = True
+        manifest.write_text(json.dumps({"folders": folders, "media": files}, ensure_ascii=False), encoding="utf-8")
+        for directory in directories:
+            directory.rename(trash / directory.name)
+            moved.append(directory)
+        if library_folders.has_table(database, "media_placements"):
+            database.executemany("DELETE FROM media_placements WHERE item_id = ?", ((item_id,) for item_id in files))
+        labels_path = LIBRARY / "organization.sqlite3"
+        if files and labels_path.is_file():
+            database.execute("ATTACH DATABASE ? AS organization", (str(labels_path),))
+            if database.execute("SELECT 1 FROM organization.sqlite_master WHERE name = 'media_labels' AND type = 'table'").fetchone():
+                database.executemany("DELETE FROM organization.media_labels WHERE item_id = ?", ((item_id,) for item_id in files))
+        if folders:
+            database.executemany("DELETE FROM folders WHERE id = ?", ((folder["id"],) for folder in folders))
+        database.commit()
+    except (OSError, sqlite3.Error) as error:
+        # The write transaction still excludes imports, moves, and other deletes during rollback.
+        LOG.warning("Could not move library entries to trash.", exc_info=True)
+        restore_failed = False
+        for directory in reversed(moved):
+            try:
+                (trash / directory.name).rename(directory)
+            except OSError:
+                restore_failed = True
+                LOG.warning("Could not restore %s from library trash.", directory.name, exc_info=True)
+        if restore_failed:
+            raise HTTPException(409, "Could not complete the deletion. Some files could only be kept in Fotofix’s trash.") from error
+        if created:
+            try:
+                manifest.unlink(missing_ok=True)
+                trash.rmdir()
+            except OSError:
+                LOG.warning("Could not clean up the unused library trash entry.", exc_info=True)
+        raise HTTPException(409, "Could not delete these entries. Close any files that are in use and try again.") from error
+
+
+def delete_library_entries(body: dict, target_folder_id: str | None = None) -> dict:
+    if "folderId" not in body:
+        raise HTTPException(400, "Choose the open library folder.")
+    with library_folders.write_transaction(LIBRARY) as database:
+        current = library_folders.require_folder(LIBRARY, body["folderId"], database=database)
+        placements = library_folders.read_placements(database)
+        folders = []
+        if target_folder_id is not None:
+            folders = library_folders.subtree(LIBRARY, database, target_folder_id, current)
+            folder_ids = {folder["id"] for folder in folders}
+            items = [item for item in media_records()
+                     if placements.get(item["id"], item.get("folderId")) in folder_ids]
+        else:
+            items = [read_item(media_directory(item_id)) for item_id in requested_media_ids(body)]
+        files = {item["id"]: placements.get(item["id"], item.get("folderId")) for item in items}
+        if target_folder_id is None and any(folder_id != current for folder_id in files.values()):
+            raise HTTPException(409, "Only files in the open folder can be deleted.")
+        trash_library_entries(database, folders, files)
+        return {"folderIds": [folder["id"] for folder in folders], "itemIds": list(files)}
+
+
+async def delete_library_media(request: Request) -> JSONResponse:
+    return JSONResponse(await run_in_threadpool(delete_library_entries, await library_folders.read_payload(request)))
+
+
+async def delete_library_folder(request: Request) -> JSONResponse:
+    body = await library_folders.read_payload(request)
+    return JSONResponse(await run_in_threadpool(delete_library_entries, body, request.path_params["folder_id"]))
 
 
 @contextmanager
@@ -352,9 +443,10 @@ async def change_media_labels(request: Request) -> JSONResponse:
 
 
 def apply_media_labels(item_ids: list[str], kind: str, action: str, name: str) -> dict:
-    for item_id in item_ids:
-        media_directory(item_id)
-    return organization.update_labels(LIBRARY, item_ids, kind, action, name)
+    with library_folders.write_transaction(LIBRARY):
+        for item_id in item_ids:
+            media_directory(item_id)
+        return organization.update_labels(LIBRARY, item_ids, kind, action, name)
 
 
 def get_media(request: Request) -> FileResponse:
@@ -566,8 +658,10 @@ async def http_error(_request: Request, error: HTTPException) -> JSONResponse:
 routes = [
     Route("/api/media", list_media),
     Route("/api/media", import_media, methods=["POST"]),
+    Route("/api/media", delete_library_media, methods=["DELETE"]),
     Route("/api/media/folders", list_library_folders),
     Route("/api/media/folders", create_library_folder, methods=["POST"]),
+    Route("/api/media/folders/{folder_id}", delete_library_folder, methods=["DELETE"]),
     Route("/api/media/folder", move_library_media, methods=["PATCH"]),
     Route("/api/media/labels", change_media_labels, methods=["PATCH"]),
     Route("/api/media/{item_id}/{variant}", get_media),

@@ -83,3 +83,85 @@ class LibraryFoldersTest(unittest.TestCase):
         self.assertEqual({media["folderId"] for media in self.media().values()}, {None})
         self.assertEqual(app.read_item(app.LIBRARY / item["id"])["folderId"], destination)
         self.assertEqual(json.loads(legacy_manifest.read_text(encoding="utf-8")), manifest)
+
+    def test_cannot_delete_current_folder_or_ancestor_and_can_trash_a_child_subtree(self):
+        parent = app.create_folder({"name": "Walks"})
+        child = app.create_folder({"name": "Coast", "parentId": parent["id"]})
+        grandchild = app.create_folder({"name": "Birds", "parentId": child["id"]})
+        photo = self.import_photo("birds.png", "blue", grandchild["id"])["item"]
+        outside = self.import_photo("kept.png", "green", child["id"])["item"]
+        app.move_to_folder({"itemIds": [outside["id"]], "folderId": None})
+
+        for folder_id in [parent["id"], child["id"]]:
+            with self.subTest(folder_id=folder_id), self.assertRaises(HTTPException) as error:
+                app.delete_library_entries({"folderId": child["id"]}, folder_id)
+            self.assertEqual(error.exception.status_code, 409)
+        self.assertCountEqual(self.media(), [photo["id"], outside["id"]])
+
+        result = app.delete_library_entries({"folderId": parent["id"]}, child["id"])
+        self.assertCountEqual(result["folderIds"], [child["id"], grandchild["id"]])
+        self.assertEqual(result["itemIds"], [photo["id"]])
+        self.assertEqual(json.loads(app.list_library_folders(None).body), [parent])
+        self.assertEqual(list(self.media()), [outside["id"]])
+        trashed, = (app.LIBRARY / ".trash").iterdir()
+        self.assertTrue((trashed / photo["id"] / "original.png").is_file())
+
+    def test_trashing_files_checks_location_and_clears_organization_before_reimport(self):
+        folder = app.create_folder({"name": "Walks"})["id"]
+        first = self.import_photo("first.png", "blue")["item"]
+        second = self.import_photo("second.png", "green", folder)["item"]
+        ids = [first["id"], second["id"]]
+        app.move_to_folder({"itemIds": [first["id"]], "folderId": folder})
+        app.apply_media_labels(ids, "tag", "add", "Travel")
+        with self.assertRaises(HTTPException) as error:
+            app.delete_library_entries({"folderId": None, "itemIds": ids})
+        self.assertEqual(error.exception.status_code, 409)
+        self.assertCountEqual(self.media(), ids)
+        self.assertEqual(app.delete_library_entries({"folderId": folder, "itemIds": ids})["itemIds"], ids)
+        self.assertEqual(self.media(), {})
+
+        reimported = self.import_photo("again.png", "blue")
+        self.assertFalse(reimported["duplicate"])
+        self.assertEqual(reimported["item"]["id"], first["id"])
+        self.assertIsNone(self.media()[first["id"]]["folderId"])
+        self.assertEqual(self.media()[first["id"]]["tags"], [])
+
+    def test_a_failed_trash_move_rolls_back_other_moves_and_keeps_the_folder(self):
+        folder = app.create_folder({"name": "Walks"})["id"]
+        first = self.import_photo("first.png", "blue", folder)["item"]
+        second = self.import_photo("second.png", "green", folder)["item"]
+        rename = Path.rename
+
+        def fail_on_second(directory, target):
+            if directory == app.LIBRARY / second["id"]:
+                raise PermissionError("File is in use")
+            return rename(directory, target)
+
+        with patch.object(Path, "rename", fail_on_second), patch.object(app.LOG, "warning"):
+            with self.assertRaises(HTTPException) as error:
+                app.delete_library_entries({"folderId": folder, "itemIds": [first["id"], second["id"]]})
+        self.assertEqual(error.exception.status_code, 409)
+        self.assertCountEqual(self.media(), [first["id"], second["id"]])
+        self.assertEqual(list((app.LIBRARY / ".trash").iterdir()), [])
+        self.assertEqual(len(json.loads(app.list_library_folders(None).body)), 1)
+
+    def test_rollback_keeps_recovering_files_when_one_is_locked(self):
+        first = self.import_photo("first.png", "blue")["item"]
+        locked = self.import_photo("locked.png", "green")["item"]
+        last = self.import_photo("last.png", "red")["item"]
+        rename = Path.rename
+
+        def fail_trash_and_restore(directory, target):
+            if directory.name == last["id"] or (directory.name == locked["id"] and target.parent == app.LIBRARY):
+                raise PermissionError("File is in use")
+            return rename(directory, target)
+
+        with patch.object(Path, "rename", fail_trash_and_restore), patch.object(app.LOG, "warning"):
+            with self.assertRaises(HTTPException) as error:
+                app.delete_library_entries({"folderId": None, "itemIds": [first["id"], locked["id"], last["id"]]})
+        self.assertEqual(error.exception.status_code, 409)
+        self.assertIn("Fotofix’s trash", error.exception.detail)
+        self.assertCountEqual(self.media(), [first["id"], last["id"]])
+        trashed, = (app.LIBRARY / ".trash").iterdir()
+        self.assertTrue((trashed / locked["id"] / "original.png").is_file())
+        self.assertTrue((trashed / "deleted.json").is_file())

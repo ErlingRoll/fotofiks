@@ -1,6 +1,6 @@
 import re
 import sqlite3
-from contextlib import closing
+from contextlib import closing, contextmanager
 from pathlib import Path
 from unicodedata import category, normalize
 from uuid import uuid4
@@ -11,6 +11,14 @@ from starlette.requests import Request
 
 def database_path(library: Path) -> Path:
     return library / "library-folders.sqlite3"
+
+
+@contextmanager
+def write_transaction(library: Path):
+    library.mkdir(parents=True, exist_ok=True)
+    with closing(sqlite3.connect(database_path(library))) as database, database:
+        database.execute("BEGIN IMMEDIATE")
+        yield database
 
 
 def list_folders(library: Path) -> list[dict]:
@@ -34,22 +42,23 @@ def has_table(database: sqlite3.Connection, name: str) -> bool:
     ).fetchone() is not None
 
 
-def require_folder(library: Path, folder_id: object) -> str | None:
+def require_folder(library: Path, folder_id: object, *, database: sqlite3.Connection | None = None) -> str | None:
     if folder_id is None:
         return None
     if not isinstance(folder_id, str) or not re.fullmatch(r"[0-9a-f]{32}", folder_id):
         raise HTTPException(400, "Choose a library folder.")
-    path = database_path(library)
-    if path.is_file():
-        with closing(sqlite3.connect(path)) as database:
-            if has_table(database, "folders") and database.execute(
-                "SELECT 1 FROM folders WHERE id = ?", (folder_id,)
-            ).fetchone():
-                return folder_id
+    if database is not None:
+        if has_table(database, "folders") and database.execute(
+            "SELECT 1 FROM folders WHERE id = ?", (folder_id,)
+        ).fetchone():
+            return folder_id
+    elif database_path(library).is_file():
+        with closing(sqlite3.connect(database_path(library))) as reader:
+            return require_folder(library, folder_id, database=reader)
     raise HTTPException(404, "This library folder could not be found.")
 
 
-def create_folder(library: Path, parent: str | None, name: object) -> dict:
+def create_folder(library: Path, parent: object, name: object) -> dict:
     name = normalize("NFC", name.strip()) if isinstance(name, str) else ""
     if (
         not 1 <= len(name) <= 80 or name.endswith(".")
@@ -57,9 +66,9 @@ def create_folder(library: Path, parent: str | None, name: object) -> dict:
     ):
         raise HTTPException(400, "Enter a folder name of up to 80 characters without path symbols or a trailing period.")
 
-    library.mkdir(parents=True, exist_ok=True)
     folder_id = uuid4().hex
-    with closing(sqlite3.connect(database_path(library))) as database, database:
+    with write_transaction(library) as database:
+        parent = require_folder(library, parent, database=database)
         database.execute("""
             CREATE TABLE IF NOT EXISTS folders (
                 id TEXT PRIMARY KEY,
@@ -83,26 +92,45 @@ def placements(library: Path, *, item_id: str | None = None) -> dict[str, str | 
     if not path.is_file():
         return {}
     with closing(sqlite3.connect(path)) as database:
-        if not has_table(database, "media_placements"):
-            return {}
-        if item_id is None:
-            return dict(database.execute("SELECT item_id, folder_id FROM media_placements"))
-        return dict(database.execute("SELECT item_id, folder_id FROM media_placements WHERE item_id = ?", (item_id,)))
+        return read_placements(database, item_id=item_id)
 
 
-def move_media(library: Path, item_ids: list[str], folder_id: str | None) -> None:
+def read_placements(database: sqlite3.Connection, *, item_id: str | None = None) -> dict[str, str | None]:
+    if not has_table(database, "media_placements"):
+        return {}
+    if item_id is None:
+        return dict(database.execute("SELECT item_id, folder_id FROM media_placements"))
+    return dict(database.execute("SELECT item_id, folder_id FROM media_placements WHERE item_id = ?", (item_id,)))
+
+
+def move_media(database: sqlite3.Connection, item_ids: list[str], folder_id: str | None) -> None:
     # Keep original manifests immutable and move paired versions together in one transaction.
-    with closing(sqlite3.connect(database_path(library))) as database, database:
-        database.execute("""
-            CREATE TABLE IF NOT EXISTS media_placements (
-                item_id TEXT PRIMARY KEY,
-                folder_id TEXT
-            )
-        """)
-        database.executemany(
-            "INSERT INTO media_placements VALUES (?, ?) ON CONFLICT (item_id) DO UPDATE SET folder_id = excluded.folder_id",
-            ((item_id, folder_id) for item_id in item_ids),
+    database.execute("""
+        CREATE TABLE IF NOT EXISTS media_placements (
+            item_id TEXT PRIMARY KEY,
+            folder_id TEXT
         )
+    """)
+    database.executemany(
+        "INSERT INTO media_placements VALUES (?, ?) ON CONFLICT (item_id) DO UPDATE SET folder_id = excluded.folder_id",
+        ((item_id, folder_id) for item_id in item_ids),
+    )
+
+
+def subtree(library: Path, database: sqlite3.Connection, folder_id: str, current: str | None) -> list[dict]:
+    require_folder(library, folder_id, database=database)
+    rows = database.execute("""
+        WITH RECURSIVE subtree(id, parent_id, name) AS (
+            SELECT id, parent_id, name FROM folders WHERE id = ? AND parent_id = ?
+            UNION ALL
+            SELECT child.id, child.parent_id, child.name FROM folders child JOIN subtree ON child.parent_id = subtree.id
+        )
+        SELECT id, parent_id, name FROM subtree
+    """, (folder_id, current or ""))
+    folders = [{"id": child_id, "parentId": parent or None, "name": name} for child_id, parent, name in rows]
+    if not folders:
+        raise HTTPException(409, "Only folders inside the open folder can be deleted.")
+    return folders
 
 
 async def read_payload(request: Request) -> dict:

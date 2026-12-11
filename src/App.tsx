@@ -12,7 +12,7 @@ import { toast } from 'react-toastify'
 import AlbumControls from './AlbumControls'
 import { ProjectItemEditor } from './ImageEditor'
 import LibraryExplorer from './LibraryExplorer'
-import { listFolders, moveFiles, type LibraryFolder } from './libraryFolders'
+import { deleteLibraryEntries, listFolders, moveFiles, type LibraryDeleteTarget, type LibraryFolder } from './libraryFolders'
 import LibraryWorkspace from './LibraryWorkspace'
 import {
   filterLibrary, initialFilters, libraryLabels, LibraryFilterControls, MediaOrganization, type LibraryFilters,
@@ -356,6 +356,20 @@ export default function App() {
     } finally {
       movingLibraryFiles.current = false
     }
+  }
+
+  async function deleteFromLibrary(target: LibraryDeleteTarget) {
+    const item = target.kind === 'file' ? folderItems.find(({ id }) => id === target.id) : undefined
+    if (target.kind === 'file' && !item) throw new Error('This file is no longer available.')
+    const request = target.kind === 'folder' ? { folderId: target.id } : { itemIds: item?.versions.map(({ id }) => id) ?? [] }
+    const deleted = await deleteLibraryEntries(request, folderId)
+    const fileIds = new Set(deleted.itemIds)
+    const folderIds = new Set(deleted.folderIds)
+    setFiles((current) => current.filter(({ id }) => !fileIds.has(id)))
+    setFolders((current) => current.filter(({ id }) => !folderIds.has(id)))
+    setCheckedIds((current) => new Set([...current].filter((id) => !fileIds.has(id))))
+    setSelectedId((current) => current && fileIds.has(current) ? null : current)
+    toast.success(target.kind === 'folder' ? 'Folder moved to trash.' : 'File moved to trash.')
   }
 
   function showSavedItem(item: ProjectItem) {
@@ -735,6 +749,7 @@ export default function App() {
             )}
             <LibraryExplorer folders={folders} folderId={folderId} ready={!loading && !failedToLoad} importing={Boolean(progress)}
               onNavigate={navigateFolder} onMove={moveLibraryItem} onDropImport={importDroppedFiles}
+              onDelete={deleteFromLibrary}
               onPreview={(id) => {
                 setSelectedId(id)
                 libraryPreviewTitle.current?.focus()
@@ -770,7 +785,8 @@ export default function App() {
               {visibleItems.map((item) => {
                 const version = displayedVersion(item, rawPreferences)
                 return (
-                  <div key={item.id} className="library-card-wrap" data-library-item={item.id}>
+                  <div key={item.id} className="library-card-wrap" data-library-item={item.id}
+                    data-library-name={version.name} data-library-paired={item.versions.length > 1 || undefined}>
                     {bulkMode && (
                       <input className="library-checkbox" type="checkbox" checked={checkedIds.has(item.id)}
                         aria-label={`Select ${version.name}`} onChange={(event) => toggleChecked(item.id, event.currentTarget.checked)} />
