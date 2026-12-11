@@ -34,11 +34,12 @@ const looks: ReadonlyArray<{
 const styles = [['classic', 'Classic'], ['playful', 'Playful'], ['artsy', 'Artsy']] as const
 type AlbumText = Pick<ProjectItem, 'title' | 'caption' | 'style'>
 
-export function ProjectItemEditor({ project, item, onClose, onSaved, onSavingChange, children }: {
+export function ProjectItemEditor({ project, item, onClose, onSaved, saveBlocked, onSavingChange, children }: {
   project: Project
   item: ProjectItem
   onClose: () => void
   onSaved: (item: ProjectItem) => void
+  saveBlocked: boolean
   onSavingChange?: (saving: boolean) => void
   children?: ReactNode
 }) {
@@ -69,7 +70,7 @@ export function ProjectItemEditor({ project, item, onClose, onSaved, onSavingCha
   [video, onPhotoText, icon, size, position, appearance])
   const previewMatchesDraft = preview?.adjustments === adjustments && preview.overlay === draftOverlay
   const waitingOnPreview = needsPreview && !previewMatchesDraft && !previewError
-  const readyToSave = (video && !looksChanged) || (previewMatchesDraft && !previewError)
+  const readyToSave = !saveBlocked && ((video && !looksChanged) || (previewMatchesDraft && !previewError))
 
   useEffect(() => {
     if (!video) {

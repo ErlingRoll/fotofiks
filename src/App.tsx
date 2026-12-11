@@ -875,7 +875,9 @@ export default function App() {
       </aside>
       {project && editorItem && (
         <ProjectItemEditor project={project} item={editorItem} onClose={closeEditor} onSaved={showSavedItem}
-          onSavingChange={photoEditorOpen ? setWorking : undefined}>{dropOverlay}</ProjectItemEditor>
+          saveBlocked={photoEditorOpen && creatingProject} onSavingChange={photoEditorOpen ? setWorking : undefined}>
+          {dropOverlay}
+        </ProjectItemEditor>
       )}
     </div>
   )
