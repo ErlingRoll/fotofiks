@@ -1,0 +1,89 @@
+.project-sidebar .project-entry {
+  position: relative;
+  gap: 7px;
+  padding-inline-start: 4px;
+}
+
+/* Extend the drag target through the gap between rows. */
+.project-entry[draggable="true"]::before {
+  content: "";
+  position: absolute;
+  inset: -3px 0;
+}
+
+.project-entry[data-dragging] { opacity: .55; }
+.project-entry[data-insert]::after {
+  content: "";
+  position: absolute;
+  inset-inline: 0;
+  border-top: 2px solid var(--color-accent);
+}
+
+.project-entry[data-insert="before"]::after { top: -4px; }
+.project-entry[data-insert="after"]::after { bottom: -4px; }
+
+.project-rank {
+  position: relative;
+  flex: none;
+  min-width: 2ch;
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+  text-align: center;
+  color: var(--color-muted);
+}
+
+.project-entry.is-selected .project-rank { color: var(--color-accent); }
+.project-entry[draggable="true"] .project-rank { cursor: grab; }
+.project-rank svg { position: absolute; inset: 0; margin: auto; opacity: 0; }
+
+@media (hover: hover) {
+  .project-entry[draggable="true"]:hover .project-rank span { opacity: 0; }
+  .project-entry:hover .project-rank svg { opacity: 1; }
+}
+
+.project-meta {
+  display: block;
+  margin-top: 3px;
+  color: var(--color-muted);
+  font-size: 11px;
+}
+
+.project-meta strong {
+  display: inline-block;
+  margin-left: 5px;
+  padding: 0 4px;
+  border-radius: 4px;
+  background: #3a3055;
+  color: var(--color-accent);
+  font-weight: 600;
+}
+
+@container (max-width: 205px) {
+  .project-sidebar .library-list { padding-inline: 5px; }
+  .project-sidebar .project-entry { gap: 5px; }
+  .project-sidebar .thumbnail { width: 32px; height: 32px; }
+  .project-meta span { display: none; }
+}
+
+.project-position {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  margin-right: auto;
+  color: var(--color-muted);
+  font-size: 12px;
+}
+
+.project-position .field {
+  width: 5.5ch;
+  height: 32px;
+  padding: 2px;
+  text-align: center;
+  font-variant-numeric: tabular-nums;
+  appearance: textfield;
+}
+
+.project-position .field::-webkit-inner-spin-button,
+.project-position .field::-webkit-outer-spin-button { appearance: none; margin: 0; }
+.project-position .library-action { min-height: 32px; padding-inline: 1px; }
