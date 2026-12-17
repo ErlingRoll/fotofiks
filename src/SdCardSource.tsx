@@ -16,6 +16,7 @@ export default function SdCardSource({ busy, onImport }: {
   const connectionToast = useRef<Id | null>(null)
   const selected = settings.sdCard
   const cards = snapshot?.cards ?? []
+  const choices = snapshot?.mountChoices ?? []
   const sameId = cards.filter((card) => card.id === selected?.id)
   const connected = sameId.length === 1 ? sameId[0] : null
 
@@ -25,7 +26,7 @@ export default function SdCardSource({ busy, onImport }: {
 
     async function detect() {
       try {
-        const current = await listSdCards(controller.signal)
+        const current = await listSdCards(controller.signal, selected?.id)
         if (!controller.signal.aborted) {
           setSnapshot(current)
           setUnavailable(false)
@@ -42,7 +43,7 @@ export default function SdCardSource({ busy, onImport }: {
       controller.abort()
       clearTimeout(nextCheck)
     }
-  }, [])
+  }, [selected?.id])
 
   function dismissConnection() {
     if (connectionToast.current === null) return
@@ -71,7 +72,7 @@ export default function SdCardSource({ busy, onImport }: {
   }, [connected, snapshot, unavailable])
 
   function selectCard(id: string) {
-    const card = cards.find((candidate) => candidate.id === id)
+    const card = [...cards, ...choices].find((candidate) => candidate.id === id)
     const next = { sdCard: card ? { id: card.id, label: card.label } : null }
     setSettings(next)
     try {
@@ -87,6 +88,7 @@ export default function SdCardSource({ busy, onImport }: {
     : !snapshot.supported ? 'Detection unavailable'
     : connected ? 'Connected'
     : sameId.length > 1 ? 'Multiple matching drives'
+    : choices.some((card) => card.id === selected?.id) ? 'Mounting…'
     : selected ? 'Disconnected'
     : ''
 
@@ -100,15 +102,21 @@ export default function SdCardSource({ busy, onImport }: {
         </span>
       </div>
       <select className="sd-select" aria-label="SD card source" value={selected?.id ?? ''}
-        disabled={busy || unavailable || !snapshot?.supported || (!cards.length && !selected)}
+        disabled={busy || unavailable || !snapshot?.supported || (!cards.length && !choices.length && !selected)}
         onChange={(event) => selectCard(event.currentTarget.value)}>
-        <option value="">{selected ? 'Forget this card' : cards.length ? 'Choose a card'
+        <option value="">{selected ? 'Forget this card' : cards.length || choices.length ? 'Choose a card'
           : unavailable || snapshot?.supported === false ? 'Use Import folder' : 'Insert an SD card'}</option>
         {selected && sameId.length === 0 && <option value={selected.id}>{selected.label}</option>}
         {cards.map((card) => (
           <option key={card.drive} value={card.id}>{card.label} ({card.drive})</option>
         ))}
+        {choices.filter((card) => card.id !== selected?.id).map((card) => (
+          <option key={card.drive} value={card.id}>Mount {card.label} ({card.drive})</option>
+        ))}
       </select>
+      {!connected && !unavailable && snapshot?.mountWarning && (
+        <p className="text-xs text-muted" role="status">{snapshot.mountWarning}</p>
+      )}
       {connected && !unavailable && (
         <button className="button button-secondary w-full" type="button" disabled={busy}
           onClick={() => {

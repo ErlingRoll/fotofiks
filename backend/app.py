@@ -362,10 +362,20 @@ def detected_cards() -> list[sd_cards.SdCard]:
         raise HTTPException(503, str(error)) from error
 
 
-def list_sd_cards(_request: Request) -> JSONResponse:
+def list_sd_cards(request: Request) -> JSONResponse:
+    selected = None
+    if request is not None and request.method == "POST":
+        # Browsers cannot send this custom header across origins without a preflight.
+        selected = request.headers.get("x-fotofix-card", "")
+        if not re.fullmatch(r"auto|linux-[0-9a-f]{64}", selected):
+            raise HTTPException(400, "Invalid card selection.")
+    try:
+        extra = sd_cards.prepare_cards(selected) if selected else {}
+    except sd_cards.DetectionError as error:
+        raise HTTPException(503, str(error)) from error
     cards = detected_cards()
     return JSONResponse(
-        {"supported": sd_cards.SUPPORTED, "cards": [card.display() for card in cards]},
+        {"supported": sd_cards.SUPPORTED, "cards": [card.display() for card in cards], **extra},
         headers={"Cache-Control": "no-store"},
     )
 
@@ -692,7 +702,7 @@ routes = [
     Route("/api/projects/{project_id}/album/export", start_album_export, methods=["POST"]),
     Route("/api/projects/{project_id}/album/export/{export_id}", album_export_status),
     Route("/api/projects/{project_id}/album/export/{export_id}/download", download_album_export),
-    Route("/api/sd-cards", list_sd_cards),
+    Route("/api/sd-cards", list_sd_cards, methods=["GET", "POST"]),
     Route("/api/sd-cards/{card_id}/media", list_sd_media),
     Route("/api/sd-cards/{card_id}/import", import_sd_media, methods=["POST"]),
     Route("/", home),

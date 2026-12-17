@@ -1,4 +1,4 @@
-"""Find camera volumes visible to the Linux backend without mounting or writing to them."""
+"""Discover Linux camera volumes. Only the browser scan can request a mount."""
 
 import hashlib
 import json
@@ -7,6 +7,7 @@ import re
 import stat
 import subprocess
 import time
+from collections import Counter
 from functools import lru_cache
 from pathlib import Path
 from threading import Lock
@@ -25,11 +26,12 @@ def _devices(mounts: str, interval: int) -> dict[str, dict]:
     # A batch rechecks the card for every file. Reuse metadata briefly, but a
     # mount ID change must invalidate it immediately, even at the same path.
     result = subprocess.run(
-        ["lsblk", "--json", "--list", "--output", "NAME,PKNAME,TYPE,RM,TRAN,UUID,LABEL,MAJ:MIN"],
+        ["lsblk", "--json", "--list", "--output", "NAME,PKNAME,TYPE,RM,TRAN,UUID,LABEL,MAJ:MIN,FSTYPE,MOUNTPOINT"],
         check=True, timeout=3, capture_output=True,
     )
     rows = json.loads(result.stdout)["blockdevices"]
     by_name = {row["name"]: row for row in rows}
+    children = Counter(row["pkname"] for row in rows)
     devices = {}
     for row in rows:
         if row["type"] not in ("disk", "part"):
@@ -41,13 +43,29 @@ def _devices(mounts: str, interval: int) -> dict[str, dict]:
         # Some USB readers and native SD slots report a fixed disk.
         reader = disk["tran"] == "usb" or disk["name"].startswith("mmcblk")
         if removable or reader:
-            devices[row["maj:min"]] = {**row, "removable": removable}
+            # Never auto-mount a disk with multiple partitions or stacked devices.
+            simple = not children[row["name"]] and children[disk["name"]] <= 1
+            devices[row["maj:min"]] = {**row, "removable": removable, "simple": simple, "bus": disk["tran"]}
     return devices
 
 
 def _mount_path(value: str) -> Path:
     # mountinfo uses octal escapes for spaces, tabs, newlines and backslashes.
     return Path(re.sub(r"\\([0-7]{3})", lambda match: chr(int(match[1], 8)), value))
+
+
+def volume_id(uuid: str) -> str:
+    return "linux-" + hashlib.sha256(f"uuid:{uuid.casefold()}".encode()).hexdigest()
+
+
+def prepare_cards(selected: str) -> dict:
+    from .linux_mount import prepare
+
+    with _scan_lock:
+        mounts = MOUNTINFO.read_text(encoding="utf-8", errors="surrogateescape")
+        devices = _devices(mounts, int(time.monotonic() // 2))
+        mounted = {fields[2] for line in mounts.split("\n") if len(fields := line.split(" ", 3)) >= 3}
+        return prepare(devices, mounted, selected)
 
 
 def mounted_cards() -> list[SdCard]:
@@ -91,12 +109,12 @@ def _scan(active: dict[tuple[str, str, str], str]) -> list[SdCard]:
 
         # Never identify a card by a reusable /dev/sdX name or mount path.
         if device["uuid"]:
-            identity = f'uuid:{device["uuid"].casefold()}'
+            card_id = volume_id(device["uuid"])
         else:
             key = (mount_id, number, target)
             identity = _anonymous_mounts.get(key) or uuid4().hex
             active[key] = identity
-        card_id = "linux-" + hashlib.sha256(identity.encode()).hexdigest()
+            card_id = "linux-" + hashlib.sha256(identity.encode()).hexdigest()
         label = device["label"] or root.name.encode(errors="replace").decode()
         cards[number] = SdCard(card_id, label, root, f'/dev/{device["name"]}')
     return list(cards.values())

@@ -33,6 +33,17 @@ class SdCard:
         return {"id": self.id, "label": self.label, "drive": self.device or self.root.drive}
 
 
+def prepare_cards(selected: str) -> dict:
+    if not SUPPORTED or sys.platform != "linux":
+        return {}
+    from .linux_cards import prepare_cards as prepare
+
+    try:
+        return prepare(selected)
+    except (OSError, ValueError, subprocess.SubprocessError) as error:
+        raise DetectionError("Could not read Linux storage devices.") from error
+
+
 def connected_cards() -> list[SdCard]:
     if not SUPPORTED:
         return []

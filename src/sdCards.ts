@@ -8,6 +8,8 @@ export interface SdCard extends SavedSdCard {
 export interface ConnectedCards {
   supported: boolean
   cards: SdCard[]
+  mountChoices?: SdCard[]
+  mountWarning?: string
 }
 
 interface CardFile {
@@ -21,8 +23,11 @@ export class SdCardDisconnectedError extends Error {
   }
 }
 
-export async function listSdCards(signal: AbortSignal): Promise<ConnectedCards> {
-  return readResponse(await fetch('/api/sd-cards', { signal }), 'Could not check for SD cards.')
+export async function listSdCards(signal: AbortSignal, selectedId?: string): Promise<ConnectedCards> {
+  const selected = selectedId && /^linux-[0-9a-f]{64}$/.test(selectedId) ? selectedId : 'auto'
+  return readResponse(await fetch('/api/sd-cards', {
+    signal, method: 'POST', headers: { 'X-Fotofix-Card': selected },
+  }), 'Could not check for SD cards.')
 }
 
 export async function listCardFiles(cardId: string): Promise<CardFile[]> {
