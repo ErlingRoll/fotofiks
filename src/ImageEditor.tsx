@@ -1,8 +1,10 @@
-import { useEffect, useId, useMemo, useRef, useState, type FormEvent, type ReactNode } from 'react'
+import { useEffect, useId, useMemo, useRef, useState, type FormEvent, type KeyboardEvent, type ReactNode } from 'react'
 import {
   LuFlipHorizontal2 as FlipHorizontal, LuRotateCcw as RotateLeft, LuRotateCw as RotateRight,
   LuPencil as Pencil, LuSlidersHorizontal as Sliders, LuSticker as Sticker, LuType as Type, LuX as Close,
+  LuRedo2 as Redo, LuUndo2 as Undo,
 } from 'react-icons/lu'
+import { recordEdit, startHistory, stepHistory, type AlbumText, type EditorDraft } from './editorHistory'
 import { previewPhotoLayers, previewProjectItem, updateProjectItem, type PhotoDraft, type PhotoOverlay, type ProjectItem } from './projectMedia'
 import type { ImageAdjustments, Project } from './projects'
 import PhotoDraftPreview from './PhotoDraftPreview'
@@ -32,7 +34,6 @@ const looks: ReadonlyArray<{
 ]
 
 const styles = [['classic', 'Classic'], ['playful', 'Playful'], ['artsy', 'Artsy']] as const
-type AlbumText = Pick<ProjectItem, 'title' | 'caption' | 'style'>
 
 export function ProjectItemEditor({ project, item, onClose, onSaved, saveBlocked, onSavingChange, children }: {
   project: Project
@@ -48,9 +49,15 @@ export function ProjectItemEditor({ project, item, onClose, onSaved, saveBlocked
   const dialog = useRef<HTMLDialogElement>(null)
   const heading = useRef<HTMLHeadingElement>(null)
   const savingRef = useRef(false)
-  const [adjustments, setAdjustments] = useState(() => ({ ...defaults, ...item.adjustments }))
-  const [text, setText] = useState<AlbumText>({ title: item.title, caption: item.caption, style: item.style })
-  const [overlay, setOverlay] = useState(item.overlay ?? emptyPhotoOverlay)
+  const [history, setHistory] = useState(() => startHistory({
+    adjustments: { ...defaults, ...item.adjustments },
+    text: { title: item.title, caption: item.caption, style: item.style },
+    overlay: item.overlay ?? emptyPhotoOverlay,
+  }))
+  const { adjustments, text, overlay } = history.draft
+  const editGroup = useRef<string | undefined>(undefined)
+  const [before, setBefore] = useState(false)
+  const displayedText = before ? item : text
   const [panel, setPanel] = useState<'adjust' | 'text' | 'overlay'>('adjust')
   const [playingSaved, setPlayingSaved] = useState(video)
   const [playbackFailed, setPlaybackFailed] = useState(false)
@@ -112,11 +119,46 @@ export function ProjectItemEditor({ project, item, onClose, onSaved, saveBlocked
     return () => { if (previewUrl?.startsWith('blob:')) URL.revokeObjectURL(previewUrl) }
   }, [previewUrl])
 
-  function applyAdjustments(change: Partial<ImageAdjustments>) {
-    setAdjustments((current) => ({ ...current, ...change }))
-    if (video) setPlayingSaved(false)
-    setPreviewError('')
+  function showDraft(next: typeof history) {
+    setBefore(false)
+    if (video && next.draft.adjustments !== adjustments) setPlayingSaved(false)
     setSaveError('')
+    setHistory(next)
+  }
+
+  function edit(change: Partial<EditorDraft>, group?: string) {
+    const grouped = group !== undefined && group === editGroup.current
+    const next = recordEdit(history, { ...history.draft, ...change }, grouped)
+    if (next !== history) editGroup.current = next.past.length < history.past.length ? undefined : group
+    showDraft(next)
+  }
+
+  function step(direction: 'undo' | 'redo') {
+    if (savingRef.current) return
+    const next = stepHistory(history, direction)
+    if (next === history) return
+    editGroup.current = undefined
+    showDraft(next)
+  }
+
+  function shortcut(event: KeyboardEvent<HTMLFormElement>) {
+    if (event.key === 'Tab') endGroup()
+    if (event.defaultPrevented || event.altKey || !(event.metaKey || event.ctrlKey)) return
+    // Preserve native undo, redo and caret handling while entering captions.
+    if (event.target instanceof HTMLTextAreaElement ||
+        (event.target instanceof HTMLInputElement && event.target.type === 'text')) return
+    const key = event.key.toLowerCase()
+    if (key !== 'z' && key !== 'y') return
+    event.preventDefault()
+    step(key === 'y' || event.shiftKey ? 'redo' : 'undo')
+  }
+
+  function endGroup() {
+    editGroup.current = undefined
+  }
+
+  function applyAdjustments(change: Partial<ImageAdjustments>, group?: string) {
+    edit({ adjustments: { ...adjustments, ...change } }, group)
   }
 
   function rotate(degrees: number) {
@@ -125,13 +167,13 @@ export function ProjectItemEditor({ project, item, onClose, onSaved, saveBlocked
   }
 
   function updateText(change: Partial<AlbumText>) {
-    setText((current) => ({ ...current, ...change }))
-    setSaveError('')
+    const group = 'title' in change ? 'title' : 'caption' in change ? 'caption' : undefined
+    edit({ text: { ...text, ...change } }, group)
   }
 
   async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault()
-    if (savingRef.current || !readyToSave) return
+    if (before || savingRef.current || !readyToSave) return
     savingRef.current = true
     setSaving(true)
     onSavingChange?.(true)
@@ -154,11 +196,36 @@ export function ProjectItemEditor({ project, item, onClose, onSaved, saveBlocked
       <Close size={20} aria-hidden="true" />
     </button>
   )
+  const tools = (
+    <div className="ff-editor-tools">
+      <div className="ff-editor-history" role="group" aria-label="Edit history">
+        <button type="button" className="icon-button" aria-label="Undo" title="Undo (Ctrl+Z)"
+          aria-keyshortcuts="Control+z Meta+z" aria-disabled={!history.past.length || saving} onClick={() => step('undo')}>
+          <Undo size={17} aria-hidden="true" />
+        </button>
+        <button type="button" className="icon-button" aria-label="Redo" title="Redo (Ctrl+Shift+Z or Ctrl+Y)"
+          aria-keyshortcuts="Control+Shift+z Meta+Shift+z Control+y" aria-disabled={!history.future.length || saving} onClick={() => step('redo')}>
+          <Redo size={17} aria-hidden="true" />
+        </button>
+      </div>
+      {!video && (
+        <div className="ff-editor-modes" role="group" aria-label="Compare photo">
+          <button type="button" className="ff-editor-link" aria-pressed={before} title="Show last saved version"
+            onClick={() => setBefore(true)}>Before</button>
+          <button type="button" className="ff-editor-link" aria-pressed={!before} title="Show current edits"
+            onClick={() => setBefore(false)}>After</button>
+        </div>
+      )}
+      {closeButton}
+    </div>
+  )
   const stage = (
     <div className="ff-editor-stage">
       <figure className="ff-editor-figure">
-        <div className="ff-editor-preview" aria-busy={waitingOnPreview && !playingSaved}>
-          {playingSaved ? (
+        <div className="ff-editor-preview" aria-busy={waitingOnPreview && !playingSaved && !before}>
+          {before ? (
+            <img src={item.previewUrl} alt="Last saved version" />
+          ) : playingSaved ? (
             !playbackFailed ? (
               <video src={item.previewUrl} poster={item.thumbnailUrl ?? undefined} controls playsInline preload="none" aria-label={item.name}
                 onError={() => setPlaybackFailed(true)} />
@@ -166,14 +233,13 @@ export function ProjectItemEditor({ project, item, onClose, onSaved, saveBlocked
           ) : preview?.photo ? (
             <PhotoDraftPreview draft={preview.photo} point={overlay.point}
               onMove={panel === 'overlay' && previewMatchesDraft && !saving ? (point) => {
-                setOverlay((current) => ({ ...current, point }))
-                setSaveError('')
+                edit({ overlay: { ...overlay, point } }, 'move')
               } : undefined} />
           ) : (previewUrl || !video) && (
             <img src={previewUrl ?? item.previewUrl} alt="Edit preview" />
           )}
-          {!playingSaved && waitingOnPreview && <p className="ff-editor-status" role="status">Updating preview…</p>}
-          {!playingSaved && previewError && (
+          {!before && !playingSaved && waitingOnPreview && <p className="ff-editor-status" role="status">Updating preview…</p>}
+          {!before && !playingSaved && previewError && (
             <div className="ff-editor-status" role="alert">
               {previewError}{' '}
               <button className="ff-editor-link" type="button"
@@ -181,10 +247,10 @@ export function ProjectItemEditor({ project, item, onClose, onSaved, saveBlocked
             </div>
           )}
         </div>
-        {(text.title.trim() || text.caption.trim()) && (
-          <figcaption className={`ff-editor-caption ff-editor-caption--${text.style}`}>
-            {text.title.trim() && <p className="ff-editor-caption-title">{text.title.trim()}</p>}
-            {text.caption.trim() && <p>{text.caption.trim()}</p>}
+        {(displayedText.title.trim() || displayedText.caption.trim()) && (
+          <figcaption className={`ff-editor-caption ff-editor-caption--${displayedText.style}`}>
+            {displayedText.title.trim() && <p className="ff-editor-caption-title">{displayedText.title.trim()}</p>}
+            {displayedText.caption.trim() && <p>{displayedText.caption.trim()}</p>}
           </figcaption>
         )}
       </figure>
@@ -235,7 +301,8 @@ export function ProjectItemEditor({ project, item, onClose, onSaved, saveBlocked
                 <span>{sliderLabel}</span>
                 <span className="ff-editor-value" aria-hidden="true">{adjustments[key]}</span>
                 <input type="range" min="-100" max="100" value={adjustments[key]} aria-label={sliderLabel}
-                  onChange={(event) => applyAdjustments({ [key]: event.currentTarget.valueAsNumber, preset: 'custom' })} />
+                  onKeyUp={endGroup} onPointerUp={endGroup} onPointerCancel={endGroup}
+                  onChange={(event) => applyAdjustments({ [key]: event.currentTarget.valueAsNumber, preset: 'custom' }, key)} />
               </label>
             ))}
           </section>
@@ -267,8 +334,7 @@ export function ProjectItemEditor({ project, item, onClose, onSaved, saveBlocked
         </div>
       ) : panel === 'overlay' ? (
         <PhotoOverlayControls overlay={overlay} onChange={(value) => {
-          setOverlay(value)
-          setSaveError('')
+          edit({ overlay: value }, value.text !== overlay.text && value !== emptyPhotoOverlay ? 'overlay-text' : undefined)
         }} />
       ) : (
         <div className="ff-editor-options">
@@ -297,15 +363,20 @@ export function ProjectItemEditor({ project, item, onClose, onSaved, saveBlocked
     <footer className="ff-editor-footer">
       {saveError && <p className="ff-editor-save-error" role="alert">{saveError}</p>}
       <button type="button" className="button button-secondary" disabled={saving} onClick={onClose}>Cancel</button>
-      <button type="submit" className="button button-primary" disabled={!readyToSave || saving}>
-        {saving ? 'Saving…' : 'Save changes'}
-      </button>
+      {before ? (
+        <button key="compare" type="button" className="button button-primary" onClick={() => setBefore(false)}>Show edits</button>
+      ) : (
+        <button type="submit" className="button button-primary" disabled={!readyToSave || saving}>
+          {saving ? 'Saving…' : 'Save changes'}
+        </button>
+      )}
     </footer>
   )
 
   if (!video) {
     return (
-      <form className="ff-editor-workbench" onSubmit={submit} onKeyDown={(event) => {
+      <form className="ff-editor-workbench" onSubmit={submit} onPointerDownCapture={endGroup} onKeyDown={(event) => {
+        shortcut(event)
         if (event.key === 'Escape' && !event.defaultPrevented && !savingRef.current) {
           event.preventDefault()
           onClose()
@@ -318,7 +389,7 @@ export function ProjectItemEditor({ project, item, onClose, onSaved, saveBlocked
               <h2 id={titleId} ref={heading} tabIndex={-1}>Edit photo</h2>
               <span className="ff-editor-filename truncate" title={item.name}>{item.name}</span>
             </div>
-            {closeButton}
+            {tools}
           </header>
           <div className="preview-stage">
             {stage}
@@ -338,13 +409,13 @@ export function ProjectItemEditor({ project, item, onClose, onSaved, saveBlocked
       event.preventDefault()
       if (!savingRef.current) onClose()
     }}>
-      <form className="ff-editor-layout" onSubmit={submit}>
+      <form className="ff-editor-layout" onSubmit={submit} onPointerDownCapture={endGroup} onKeyDown={shortcut}>
         <header className="ff-editor-head">
           <div>
             <h2 id={titleId}>Edit video</h2>
             <p title={`${item.name} · ${project.name}`}>{item.name} <span aria-hidden="true">·</span> {project.name}</p>
           </div>
-          {closeButton}
+          {tools}
         </header>
         {stage}
         {controls}
