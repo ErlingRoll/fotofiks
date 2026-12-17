@@ -210,14 +210,19 @@ button, summary { cursor: pointer; }
 .field::placeholder { color: var(--color-muted); opacity: 1; }
 
 .Toastify__toast-container.Toastify__toast-container--top-center {
-  top: max(74px, env(safe-area-inset-top));
+  --toast-offset: 74px;
+  top: max(var(--toast-offset), env(safe-area-inset-top));
   max-width: calc(100% - 24px);
   left: 50%;
   transform: translateX(-50%);
 }
 
 @media (max-width: 800px) {
-  .Toastify__toast-container.Toastify__toast-container--top-center { top: 114px; }
+  .Toastify__toast-container.Toastify__toast-container--top-center { --toast-offset: 114px; }
+}
+
+body:has(.workspace--editing-photo) .Toastify__toast-container--top-center {
+  top: calc(var(--toast-offset) + 54px);
 }
 
 .app-toast.Toastify__toast {

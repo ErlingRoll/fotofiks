@@ -330,7 +330,15 @@ export default function App() {
 
   function handleProjectCreated(next: Project) {
     chooseProject(next)
-    setView('project')
+    if (view !== 'library' || !checkedItems.length) {
+      setExpanded(false)
+      setView('project')
+    }
+  }
+
+  function clearSelection() {
+    anchor.current = null
+    setCheckedIds(new Set())
   }
 
   function viewOriginal(sourceId: string) {
@@ -343,7 +351,7 @@ export default function App() {
       if (raw) chooseVersion(raw.id, raw.id === sourceId)
     }
     setBulkMode(false)
-    setCheckedIds(new Set())
+    clearSelection()
     openLibrary()
   }
 
@@ -441,7 +449,8 @@ export default function App() {
       setSelectedProjectId((firstNewItem ?? result.items.find(({ sourceId }) => ids.includes(sourceId)))?.id ?? null)
       setSelectedEdit(null)
       setBulkMode(false)
-      setCheckedIds(new Set())
+      clearSelection()
+      setExpanded(false)
       setView('project')
       if (result.added) toast.success(result.added === 1 ? 'Copy added to the project.' : `${result.added} copies added to the project.`)
       else toast.info('The selection is already in this project.')
@@ -775,8 +784,7 @@ export default function App() {
                 {(folderItems.length > 0 || bulkMode) && (
                   <button type="button" className="library-action select-mode" aria-pressed={bulkMode} onClick={() => {
                     setBulkMode(!bulkMode)
-                    anchor.current = null
-                    setCheckedIds(new Set())
+                    clearSelection()
                   }}>
                     <ListChecks size={16} aria-hidden="true" />{bulkMode ? 'Done' : 'Select'}
                   </button>
@@ -803,10 +811,8 @@ export default function App() {
                         {allVisibleChecked ? 'Clear visible selection' : 'Select all visible'}
                       </button>
                     )}
-                    {checkedItems.length > 0 && <button type="button" className="library-action" onClick={() => {
-                      anchor.current = null
-                      setCheckedIds(new Set())
-                    }}>Clear all</button>}
+                    {checkedItems.length > 0 && <button type="button" className="library-action"
+                      onClick={clearSelection}>Clear all</button>}
                   </div>
                 )}
               </>}

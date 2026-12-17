@@ -13,6 +13,7 @@
   min-height: 0;
   flex-direction: column;
   container-type: inline-size;
+  overflow: auto;
 }
 
 .library-browser .explorer-toolbar { min-height: 52px; padding-inline: 14px; border-bottom: none; gap: 8px; }
@@ -79,7 +80,7 @@
 }
 
 .library-grid-scroll {
-  min-height: 0;
+  min-height: 190px;
   flex: 1;
   overflow: auto;
   background: #11111a;
