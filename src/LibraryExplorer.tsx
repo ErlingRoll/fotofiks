@@ -114,19 +114,24 @@ function FolderDialog({ action, folderId, byId, onSubmit, onClose }: {
 }
 
 export default function LibraryExplorer({
-  folders, folderId, fileCounts, ready, importing, children, onNavigate, onCreated, onMove, onDropImport, onPreview, onAdd, onDelete,
+  folders, folderId, fileCounts, ready, importing, count, actions, controls, children,
+  onNavigate, onCreated, onMove, onDropImport, onBrowse, onPreview, onAdd, onDelete,
 }: {
   folders: LibraryFolder[]
   folderId: string | null
   fileCounts: Map<string | null, number>
   ready: boolean
   importing: boolean
+  count: ReactNode
+  actions: ReactNode
+  controls: ReactNode
   children: ReactNode
   onNavigate: (id: string | null) => void
   onCreated: (folder: LibraryFolder) => void
   onMove: (itemId: string, folderId: string | null, useChecked?: boolean) => Promise<void>
   onDropImport: (files: File[], folderId: string | null) => void
   onPreview: (itemId: string) => void
+  onBrowse: (itemId: string) => void
   onAdd?: (itemId: string) => void
   onDelete: (target: LibraryDeleteTarget) => Promise<void>
 }) {
@@ -278,14 +283,37 @@ export default function LibraryExplorer({
                 onClick={() => navigate(id)}>{name}</button>
             </span>
           ))}
+          {count}
         </nav>
-        <button type="button" className="icon-button" aria-label="New folder" title="New folder" disabled={!ready}
+        <button type="button" className="library-action" aria-label="New folder" title="New folder" disabled={!ready}
           onClick={(event) => {
             opener.current = event.currentTarget
             begin({ kind: 'create', parentId: folderId })
-          }}><FolderPlus size={17} aria-hidden="true" /></button>
+          }}><FolderPlus size={16} aria-hidden="true" /><span>New folder</span></button>
+        {actions}
       </div>
+      {controls}
       <div className="library-grid-scroll" ref={list} tabIndex={0} role="region" aria-label="Folder contents"
+        onKeyDown={(event) => {
+          if (event.ctrlKey || event.metaKey || event.altKey || event.shiftKey) return
+          const target = event.target
+          if (!(target instanceof HTMLButtonElement) || !target.matches('.library-card')) return
+          const grid = event.currentTarget.querySelector('.library-grid')!
+          const cards = Array.from(grid.querySelectorAll<HTMLButtonElement>('.library-card'))
+          const index = cards.indexOf(target)
+          const columns = getComputedStyle(grid).gridTemplateColumns.split(' ').length
+          const destination = {
+            ArrowLeft: index - 1, ArrowRight: index + 1, ArrowUp: index - columns,
+            ArrowDown: index + columns, Home: 0, End: cards.length - 1,
+          }[event.key]
+          if (destination === undefined) return
+          event.preventDefault()
+          const card = cards[destination]
+          if (!card) return
+          card.focus()
+          const id = card.closest<HTMLElement>('[data-library-item]')?.dataset.libraryItem
+          if (id) onBrowse(id)
+        }}
         onContextMenu={openMenu} onDragStart={startDrag} onDragEnd={endDrag}>
         <div className="library-grid">
           {folderId !== null && (

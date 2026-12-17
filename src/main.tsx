@@ -8,7 +8,7 @@ createRoot(document.getElementById('root')!).render(
   <StrictMode>
     <App />
     <ToastContainer
-      position="top-right"
+      position="top-center"
       theme="dark"
       autoClose={4500}
       hideProgressBar

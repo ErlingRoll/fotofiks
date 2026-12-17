@@ -209,12 +209,21 @@ button, summary { cursor: pointer; }
 .sd-select:disabled, .field:disabled { color: var(--color-muted); }
 .field::placeholder { color: var(--color-muted); opacity: 1; }
 
-.Toastify__toast-container--top-right {
-  --toastify-toast-top: max(78px, env(safe-area-inset-top));
+.Toastify__toast-container.Toastify__toast-container--top-center {
+  top: max(74px, env(safe-area-inset-top));
+  max-width: calc(100% - 24px);
+  left: 50%;
+  transform: translateX(-50%);
+}
+
+@media (max-width: 800px) {
+  .Toastify__toast-container.Toastify__toast-container--top-center { top: 114px; }
 }
 
 .app-toast.Toastify__toast {
-  padding: 13px;
+  max-width: 100%;
+  min-height: 44px;
+  padding: 9px 13px;
   border: 1px solid #454056;
   border-radius: 12px;
   background: #242131;
@@ -224,7 +233,7 @@ button, summary { cursor: pointer; }
   font-size: 14px;
 }
 
-.app-toast .Toastify__toast-icon { width: 34px; margin-inline-end: 10px; }
+.app-toast .Toastify__toast-icon { width: 22px; margin-inline-end: 10px; }
 .sd-toast-icon {
   display: grid;
   width: 34px;
@@ -265,7 +274,6 @@ button, summary { cursor: pointer; }
 }
 
 .library-action:hover, .library-action[aria-pressed="true"] { background: var(--tinted); }
-.select-visible { align-self: flex-start; margin: 8px 9px -2px; }
 .library-submit { flex: none; padding: 9px; border-top: 1px solid var(--edge); }
 .library-submit .button { width: 100%; white-space: normal; }
 .sidebar-message { padding: 10px 7px; color: var(--color-muted); font-size: 12px; line-height: 1.5; }
