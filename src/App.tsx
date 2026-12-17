@@ -8,7 +8,7 @@ import {
   LuTag as Tag, LuTrash2 as Trash, LuX as X,
 } from 'react-icons/lu'
 import { useCallback, useEffect, useMemo, useRef, useState, type DragEvent, type ReactNode } from 'react'
-import { toast } from 'react-toastify'
+import { toast, type Id } from 'react-toastify'
 import AlbumControls from './AlbumControls'
 import { ProjectItemEditor } from './ImageEditor'
 import LibraryExplorer from './LibraryExplorer'
@@ -248,6 +248,7 @@ export default function App() {
   const movingLibraryFiles = useRef(false)
   const updatingLabels = useRef(false)
   const mutatingProject = useRef(false)
+  const projectNotices = useRef(new Set<Id>())
   const activeProjectId = useRef<string | null>(null)
   const items = useMemo(() => groupMedia(files), [files])
   const folderFileCounts = useMemo(() => countFolderFiles(folders, files), [folders, files])
@@ -405,11 +406,16 @@ export default function App() {
     toast.success(target.kind === 'folder' ? 'Folder moved to trash.' : 'File moved to trash.')
   }
 
+  function projectNotice(message: string, type: 'success' | 'info' = 'success') {
+    const id: Id = toast[type](message, { onClose: () => { projectNotices.current.delete(id) } })
+    projectNotices.current.add(id)
+  }
+
   function showSavedItem(item: ProjectItem) {
     closeEditor()
     setProjectItems((current) => current?.map((entry) => entry.id === item.id ? item : entry) ?? null)
     setProjectRevision((current) => current + 1)
-    toast.success('Changes saved.')
+    projectNotice('Changes saved.')
   }
 
   async function mutateProject(action: () => Promise<void>) {
@@ -434,6 +440,7 @@ export default function App() {
 
   function openLibrary() {
     if (photoEditorOpen && working) return
+    for (const id of projectNotices.current) toast.dismiss(id)
     setEditorItem(null)
     setView('library')
   }
@@ -452,8 +459,8 @@ export default function App() {
       clearSelection()
       setExpanded(false)
       setView('project')
-      if (result.added) toast.success(result.added === 1 ? 'Copy added to the project.' : `${result.added} copies added to the project.`)
-      else toast.info('The selection is already in this project.')
+      if (result.added) projectNotice(result.added === 1 ? 'Copy added to the project.' : `${result.added} copies added to the project.`)
+      else projectNotice('The selection is already in this project.', 'info')
     })
   }
 
@@ -480,7 +487,7 @@ export default function App() {
       setCoverItemId((current) => current && remaining.some(({ id }) => id === current) ? current : null)
       setSelectedProjectId((remaining[currentIndex] ?? remaining.at(-1))?.id ?? null)
       setProjectRevision((current) => current + 1)
-      toast.success('Copy removed from the project.')
+      projectNotice('Copy removed from the project.')
     })
   }
 
@@ -490,7 +497,7 @@ export default function App() {
     void mutateProject(async () => {
       setCoverItemId(await setAlbumCover(project.id, nextCover))
       setProjectRevision((current) => current + 1)
-      toast.success(nextCover ? 'Album cover updated.' : 'Album cover cleared.')
+      projectNotice(nextCover ? 'Album cover updated.' : 'Album cover cleared.')
     })
   }
 
