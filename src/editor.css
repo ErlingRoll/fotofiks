@@ -62,6 +62,24 @@
   white-space: nowrap;
 }
 
+.ff-editor-tools,
+.ff-editor-history {
+  display: flex;
+  flex: none;
+  align-items: center;
+}
+
+.ff-editor-tools {
+  gap: 10px;
+}
+
+.ff-editor-history .icon-button[aria-disabled='true'] {
+  opacity: 0.43;
+  background: none;
+  color: var(--color-muted);
+  cursor: default;
+}
+
 .ff-editor-stage {
   display: flex;
   grid-area: stage;
@@ -467,6 +485,20 @@ button.ff-editor-photo-badge:active { cursor: grabbing; }
 
 .ff-editor-workbench .preview {
   grid-area: 1 / 1;
+  container: photo-editor / inline-size;
+}
+
+@container photo-editor (max-width: 430px) {
+  .ff-editor-workbench .preview-head {
+    padding-inline: 9px;
+  }
+  .ff-editor-workbench .ff-editor-filename,
+  .ff-editor-workbench .preview-name svg {
+    display: none;
+  }
+  .ff-editor-tools {
+    gap: 4px;
+  }
 }
 
 .ff-editor-workbench .inspector {
