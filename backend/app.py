@@ -355,8 +355,15 @@ async def import_media(request: Request) -> JSONResponse:
         return await run_in_threadpool(import_result, staged, digest.hexdigest(), name, extension, total, folder_id)
 
 
+def detected_cards() -> list[sd_cards.SdCard]:
+    try:
+        return sd_cards.connected_cards()
+    except sd_cards.DetectionError as error:
+        raise HTTPException(503, str(error)) from error
+
+
 def list_sd_cards(_request: Request) -> JSONResponse:
-    cards = sd_cards.connected_cards()
+    cards = detected_cards()
     return JSONResponse(
         {"supported": sd_cards.SUPPORTED, "cards": [card.display() for card in cards]},
         headers={"Cache-Control": "no-store"},
@@ -365,7 +372,7 @@ def list_sd_cards(_request: Request) -> JSONResponse:
 
 def selected_card(request: Request) -> sd_cards.SdCard:
     card_id = request.path_params["card_id"]
-    matches = [card for card in sd_cards.connected_cards() if card.id == card_id]
+    matches = [card for card in detected_cards() if card.id == card_id]
     if not matches:
         raise HTTPException(410, "The selected SD card is disconnected.")
     if len(matches) > 1:

@@ -241,8 +241,8 @@ body:has(.workspace--editing-photo) .Toastify__toast-container--top-center {
 .app-toast .Toastify__toast-icon { width: 22px; margin-inline-end: 10px; }
 .sd-toast-icon {
   display: grid;
-  width: 34px;
-  height: 34px;
+  width: 22px;
+  height: 22px;
   flex-shrink: 0;
   place-items: center;
   border: 1px solid #3a6051;

@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
 import { LuArrowDownToLine, LuCheck, LuHardDrive } from 'react-icons/lu'
-import { toast } from 'react-toastify'
+import { toast, type Id } from 'react-toastify'
 import { listSdCards, type ConnectedCards, type SdCard } from './sdCards'
 import { readSettings, saveSettings } from './settings'
 
@@ -13,6 +13,7 @@ export default function SdCardSource({ busy, onImport }: {
   const [unavailable, setUnavailable] = useState(false)
   const [storageError, setStorageError] = useState(false)
   const lastConnected = useRef<string | null>(null)
+  const connectionToast = useRef<Id | null>(null)
   const selected = settings.sdCard
   const cards = snapshot?.cards ?? []
   const sameId = cards.filter((card) => card.id === selected?.id)
@@ -43,17 +44,26 @@ export default function SdCardSource({ busy, onImport }: {
     }
   }, [])
 
+  function dismissConnection() {
+    if (connectionToast.current === null) return
+    toast.dismiss(connectionToast.current)
+    connectionToast.current = null
+  }
+
   useEffect(() => {
-    if (unavailable || !snapshot) return
+    if (!snapshot) return
     const previous = lastConnected.current
+    if (unavailable || previous !== connected?.id) dismissConnection()
+    if (unavailable) return
     lastConnected.current = connected?.id ?? null
     if (connected && previous !== connected.id) {
-      toast.success(
+      connectionToast.current = toast.success(
         <div className="min-w-0">
           <div className="font-semibold">SD card connected</div>
           <div className="truncate text-xs text-muted">{connected.label} ({connected.drive})</div>
         </div>,
         {
+          position: 'bottom-center',
           icon: <span className="sd-toast-icon"><LuCheck size={16} aria-hidden="true" /></span>,
         },
       )
@@ -74,7 +84,7 @@ export default function SdCardSource({ busy, onImport }: {
 
   const connectionLabel = unavailable ? 'Detection unavailable'
     : !snapshot ? 'Checking…'
-    : !snapshot.supported ? 'Available on Windows'
+    : !snapshot.supported ? 'Detection unavailable'
     : connected ? 'Connected'
     : sameId.length > 1 ? 'Multiple matching drives'
     : selected ? 'Disconnected'
@@ -90,9 +100,10 @@ export default function SdCardSource({ busy, onImport }: {
         </span>
       </div>
       <select className="sd-select" aria-label="SD card source" value={selected?.id ?? ''}
-        disabled={busy || unavailable || (!cards.length && !selected)}
+        disabled={busy || unavailable || !snapshot?.supported || (!cards.length && !selected)}
         onChange={(event) => selectCard(event.currentTarget.value)}>
-        <option value="">{selected ? 'Forget this card' : cards.length ? 'Choose a card' : 'Insert an SD card'}</option>
+        <option value="">{selected ? 'Forget this card' : cards.length ? 'Choose a card'
+          : unavailable || snapshot?.supported === false ? 'Use Import folder' : 'Insert an SD card'}</option>
         {selected && sameId.length === 0 && <option value={selected.id}>{selected.label}</option>}
         {cards.map((card) => (
           <option key={card.drive} value={card.id}>{card.label} ({card.drive})</option>
@@ -100,7 +111,10 @@ export default function SdCardSource({ busy, onImport }: {
       </select>
       {connected && !unavailable && (
         <button className="button button-secondary w-full" type="button" disabled={busy}
-          onClick={() => onImport(connected)}>
+          onClick={() => {
+            dismissConnection()
+            onImport(connected)
+          }}>
           <LuArrowDownToLine size={15} aria-hidden="true" />
           Import from SD card
         </button>

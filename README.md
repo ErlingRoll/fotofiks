@@ -34,7 +34,8 @@ Open [Fotofix](http://127.0.0.1:8000).
 ## Import and preview
 
 - Use **Import files**, drag files into the workspace, or choose **Import folder** from the arrow beside **Import files**. Select an item in the library to preview it.
-- On Windows, insert an SD card and choose it from that same import menu. Fotofix remembers the selected card in this browser and recognizes it when it reconnects, even if the drive letter changes. Use **Import from SD card** to copy supported media from `DCIM` and supported camera video folders, including Sony's `PRIVATE/M4ROOT/CLIP`.
+- On Windows and Linux, insert an SD card and choose it from that same import menu. Fotofix remembers the card in this browser and recognizes its volume ID when it reconnects, even if the drive letter or Linux mount point changes. Use **Import from SD card** to copy supported media from `DCIM` and supported camera video folders, including Sony's `PRIVATE/M4ROOT/CLIP`.
+- On Linux the machine running Fotofix needs `lsblk` (util-linux) and read access to the mounted card. If your desktop does not mount it automatically, open it in your file manager first. Fotofix checks for mounted cards every few seconds. If no filesystem UUID is available, choose the card again after remounting. You can also use **Import folder**.
 - For Sony Wi-Fi transfers, set PlayMemories Home to save to a folder such as `Pictures\Sony Inbox`. After **Send to Computer** completes on the camera, choose that folder in Fotofix.
 - Fotofix stores a copy of each original in `.media` and skips files whose contents are already present. Set `FOTOFIX_MEDIA_DIR` before starting Python to use a different storage location.
 - Photo formats include JPEG, PNG, WebP, GIF, AVIF and Sony ARW. A Sony RAW and JPEG with the same base filename and matching capture metadata appear as one photo. Use **JPEG** or **RAW** above the preview to choose which version appears in the library. The choice is saved in this browser for each photo.

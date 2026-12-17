@@ -1,17 +1,25 @@
 import ctypes
+import ntpath
 import os
+import shutil
 import stat
+import subprocess
+import sys
 from ctypes import wintypes
 from dataclasses import dataclass
 from pathlib import Path, PureWindowsPath
 from string import ascii_uppercase
 
 
-SUPPORTED = os.name == "nt"
+SUPPORTED = os.name == "nt" or (sys.platform == "linux" and shutil.which("lsblk") is not None)
 DRIVE_REMOVABLE = 2
 DRIVE_FIXED = 3
 SEM_FAILCRITICALERRORS = 1
 CAMERA_FOLDERS = (("DCIM",), ("PRIVATE", "M4ROOT", "CLIP"), ("MP_ROOT",))
+
+
+class DetectionError(Exception):
+    pass
 
 
 @dataclass(frozen=True)
@@ -19,14 +27,22 @@ class SdCard:
     id: str
     label: str
     root: Path
+    device: str = ""
 
     def display(self) -> dict:
-        return {"id": self.id, "label": self.label, "drive": self.root.drive}
+        return {"id": self.id, "label": self.label, "drive": self.device or self.root.drive}
 
 
 def connected_cards() -> list[SdCard]:
     if not SUPPORTED:
         return []
+    if sys.platform == "linux":
+        from .linux_cards import mounted_cards
+
+        try:
+            return mounted_cards()
+        except (OSError, ValueError, subprocess.SubprocessError) as error:
+            raise DetectionError("Could not read Linux storage devices.") from error
 
     kernel = ctypes.WinDLL("kernel32", use_last_error=True)
     kernel.GetLogicalDrives.restype = wintypes.DWORD
@@ -83,9 +99,12 @@ def connected_cards() -> list[SdCard]:
 
 def checked_path(root: Path, parts: tuple[str, ...]) -> tuple[Path, os.stat_result]:
     path = root
+    device = root.stat().st_dev if sys.platform == "linux" else None
     for part in parts:
         path /= part
         info = path.lstat()
+        if device is not None and info.st_dev != device:
+            raise OSError("Camera folders cannot cross filesystems.")
         if stat.S_ISLNK(info.st_mode) or getattr(info, "st_file_attributes", 0) & stat.FILE_ATTRIBUTE_REPARSE_POINT:
             raise OSError("Camera folders cannot contain links to other locations.")
     return path, info
@@ -125,7 +144,8 @@ def media_file(card: SdCard, relative: str) -> Path:
     parts = tuple(relative.split("/"))
     if any(
         not part or part.endswith((".", " ")) or any(char in part for char in '\\:<>"|?*\0')
-        or PureWindowsPath(part).is_reserved() for part in parts
+        or (ntpath.isreserved(part) if hasattr(ntpath, "isreserved") else PureWindowsPath(part).is_reserved())
+        for part in parts
     ):
         raise ValueError("Invalid card file path.")
 
