@@ -30,6 +30,7 @@ import { readActiveProject, saveActiveProject, type ImageEdit, type Project } fr
 import { addProjectItems, getAlbumCover, listProjectItems, orderProjectItems, removeProjectItem, setAlbumCover, type ProjectItem } from './projectMedia'
 import { importCardFile, listCardFiles, SdCardDisconnectedError, type SdCard } from './sdCards'
 import { readRawPreferences, saveRawPreferences } from './settings'
+import { AlbumPosition, ProjectRows } from './ProjectOrder'
 
 type ImportProgress = { message: string } | {
   completed: number
@@ -447,14 +448,15 @@ export default function App() {
     })
   }
 
-  function moveItem(direction: -1 | 1) {
-    if (!project || !projectItems || currentIndex < 0) return
-    const next = currentIndex + direction
-    if (next < 0 || next >= projectItems.length) return
+  function moveItem(from: number, to: number) {
+    if (!project || !projectItems || editorItem || !projectItems[from]) return
+    if (from === to || !projectItems[to]) return
     const ids = projectItems.map(({ id }) => id)
-    const [moving] = ids.splice(currentIndex, 1)
-    ids.splice(next, 0, moving)
+    const [moving] = ids.splice(from, 1)
+    ids.splice(to, 0, moving)
     void mutateProject(async () => {
+      setSelectedProjectId(moving)
+      setSelectedEdit(null)
       setProjectItems(await orderProjectItems(project.id, ids))
       setProjectRevision((current) => current + 1)
     })
@@ -899,28 +901,16 @@ export default function App() {
             </div>
           ) : project && !projectItems ? (
             <p className="sidebar-message" role="status">Loading project…</p>
-          ) : projectItems?.length ? projectItems.map((item) => (
-            <button key={item.id} type="button"
-              className={`library-entry project-entry ${!selectedEdit && item.id === currentItem?.id ? 'is-selected' : ''}`}
-              aria-current={!selectedEdit && item.id === currentItem?.id ? true : undefined}
-              disabled={photoEditorOpen && working}
-              onClick={() => {
-                if (editorItem && editorItem.id !== item.id) setEditorItem(null)
-                setSelectedProjectId(item.id)
+          ) : projectItems?.length ? (
+            <ProjectRows items={projectItems} selectedId={selectedEdit ? undefined : currentItem?.id}
+              coverId={coverItemId} visible={view === 'project'} disabled={photoEditorOpen && working}
+              canMove={!working && !creatingProject && !editorItem} onMove={moveItem}
+              onSelect={(id) => {
+                if (editorItem && editorItem.id !== id) setEditorItem(null)
+                setSelectedProjectId(id)
                 setSelectedEdit(null)
-              }}>
-              <span className="thumbnail">
-                {item.thumbnailUrl ? <img src={item.thumbnailUrl} alt="" loading="lazy" decoding="async" />
-                  : item.kind === 'video' ? <Clapperboard size={19} aria-hidden="true" /> : <ImageIcon size={19} aria-hidden="true" />}
-              </span>
-              <span className="min-w-0 flex-1">
-                <span className="block truncate text-[13px] font-semibold" title={item.title || item.name}>{item.title || item.name}</span>
-                <span className="mt-1 block text-[11px] text-muted">{item.kind === 'video' ? 'Video' : 'Photo'} · {formatType(item.extension)}
-                  {item.id === coverItemId && ' · Cover'}
-                </span>
-              </span>
-            </button>
-          )) : <p className="sidebar-message">Copies added to a project appear here.</p>}
+              }} />
+          ) : <p className="sidebar-message">Copies added to a project appear here.</p>}
         </div>
       </aside>
 
@@ -984,11 +974,15 @@ export default function App() {
               </div>
             )}
             <div className="album-order" aria-label="Album order">
-              <span>{currentIndex + 1} of {projectItems?.length}</span>
+              <AlbumPosition key={currentItem.id + ':' + currentIndex} position={currentIndex + 1}
+                count={projectItems?.length ?? 0} disabled={working || creatingProject}
+                onMove={(index) => moveItem(currentIndex, index)} />
               <button className="icon-button" type="button" title="Move earlier" aria-label="Move earlier"
-                disabled={working || creatingProject || currentIndex === 0} onClick={() => moveItem(-1)}><ArrowUp size={16} /></button>
+                disabled={working || creatingProject || currentIndex === 0}
+                onClick={() => moveItem(currentIndex, currentIndex - 1)}><ArrowUp size={16} /></button>
               <button className="icon-button" type="button" title="Move later" aria-label="Move later"
-                disabled={working || creatingProject || currentIndex >= (projectItems?.length ?? 0) - 1} onClick={() => moveItem(1)}><ArrowDown size={16} /></button>
+                disabled={working || creatingProject || currentIndex >= (projectItems?.length ?? 0) - 1}
+                onClick={() => moveItem(currentIndex, currentIndex + 1)}><ArrowDown size={16} /></button>
             </div>
             <div className="project-item-links">
               <a href={currentItem.originalUrl} download>Download source copy</a>
