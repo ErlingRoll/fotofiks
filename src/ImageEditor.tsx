@@ -7,6 +7,7 @@ import {
 import { recordEdit, startHistory, stepHistory, type AlbumText, type EditorDraft } from './editorHistory'
 import { previewPhotoLayers, previewProjectItem, updateProjectItem, type PhotoDraft, type PhotoOverlay, type ProjectItem } from './projectMedia'
 import type { ImageAdjustments, Project } from './projects'
+import Navi from './Navi'
 import PhotoDraftPreview from './PhotoDraftPreview'
 import PhotoOverlayControls, { emptyPhotoOverlay } from './PhotoOverlayControls'
 import './editor.css'
@@ -279,6 +280,7 @@ export function ProjectItemEditor({ project, item, onClose, onSaved, saveBlocked
             <Sticker size={16} aria-hidden="true" /> On photo
           </button>
         )}
+        <Navi target={{ item, draft: history.draft, onEdit: edit }} />
       </div>
       {panel === 'adjust' ? (
         <div className="ff-editor-options">

@@ -28,6 +28,7 @@ import {
   type ImportResponse, type LabelChange, type LibraryItem, type MediaItem,
 } from './media'
 import { readActiveProject, saveActiveProject, type ImageEdit, type Project } from './projects'
+import Navi from './Navi'
 import { ProjectFolders, folderTree, type FolderView } from './ProjectFolders'
 import { createProjectFolder, deleteProjectFolder, listProjectFolders, updateProjectItem } from './projectMedia'
 import { addProjectItems, getAlbumCover, listProjectItems, orderProjectItems, removeProjectItem, setAlbumCover, type ProjectItem } from './projectMedia'
@@ -994,6 +995,16 @@ export default function App() {
             <PanelsTopLeft size={17} aria-hidden="true" />
             <h2 className="truncate" title={projectPreviewName}>{projectPreviewName ?? 'Project workspace'}</h2>
           </div>
+          {project && !!projectItems?.length && (
+            <Navi key={project.id} disabled={working || creatingProject || !!editorItem} target={{
+              projectName: project.name, items: projectItems, coverItemId,
+              onApplied: result => {
+                setProjectItems(result.items)
+                setCoverItemId(result.coverItemId)
+                setProjectRevision(current => current + 1)
+              },
+            }} />
+          )}
         </div>
         <div className="preview-stage">
           {view === 'project' && (selectedEdit ? <MediaPreview key={selectedEdit.id} item={{ ...selectedEdit, kind: 'image' }} />

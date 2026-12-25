@@ -132,14 +132,18 @@ def set_cover(project: Path, item_id: object) -> str | None:
     if item_id is not None and not isinstance(item_id, str):
         raise HTTPException(400, 'Choose a photo from this project as the album cover.')
     with transaction(project) as database:
-        if item_id is None:
-            database.execute('DELETE FROM album_settings WHERE singleton = 1')
-        else:
-            item = load_item(database, item_id)
-            if item['kind'] != 'image':
-                raise HTTPException(400, 'Choose a photo as the album cover.')
-            database.execute('INSERT OR REPLACE INTO album_settings VALUES (1, ?)', (item_id,))
+        write_cover(database, item_id)
     return item_id
+
+
+def write_cover(database: sqlite3.Connection, item_id: str | None) -> None:
+    if item_id is None:
+        database.execute('DELETE FROM album_settings WHERE singleton = 1')
+    else:
+        item = load_item(database, item_id)
+        if item['kind'] != 'image':
+            raise HTTPException(400, 'Choose a photo as the album cover.')
+        database.execute('INSERT OR REPLACE INTO album_settings VALUES (1, ?)', (item_id,))
 
 
 def get_item(project: Path, item_id: str) -> dict:
@@ -254,7 +258,7 @@ def read_text(body: dict, key: str, limit: int) -> str:
     return text
 
 
-def update_item(project: Path, item_id: str, body: dict) -> dict:
+def read_changes(body: dict) -> dict:
     changes = {}
     for key, limit in (("title", 120), ("caption", 1000)):
         if key in body:
@@ -266,6 +270,11 @@ def update_item(project: Path, item_id: str, body: dict) -> dict:
         changes["style"] = style
     if "adjustments" in body:
         changes["adjustments"] = project_edits.read_adjustments(body)
+    return changes
+
+
+def update_item(project: Path, item_id: str, body: dict) -> dict:
+    changes = read_changes(body)
     if not changes and "overlay" not in body and "folderId" not in body:
         raise HTTPException(400, "Choose something to update.")
     with transaction(project) as database:

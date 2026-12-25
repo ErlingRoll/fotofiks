@@ -26,6 +26,7 @@ from starlette.responses import FileResponse, JSONResponse, Response
 from starlette.routing import Mount, Route
 from starlette.staticfiles import StaticFiles
 
+from . import navi, navi_plan
 from . import album_export, library_folders, organization, photo_overlay, project_edits, project_media, sd_cards
 
 
@@ -656,6 +657,18 @@ async def preview_project_item_draft(request: Request) -> Response:
     return await run_in_threadpool(render_item_draft, requested_project(request), request.path_params["item_id"], body, layers)
 
 
+async def ask_navi(request: Request) -> JSONResponse:
+    body = await project_edits.read_payload(request)
+    plan = await navi.suggest(requested_project(request), body, request)
+    return JSONResponse(plan, headers={"Cache-Control": "no-store"})
+
+
+async def apply_navi_plan(request: Request) -> JSONResponse:
+    body = await project_edits.read_payload(request)
+    result = await run_in_threadpool(navi_plan.apply_plan, requested_project(request), body)
+    return JSONResponse(result, headers={"Cache-Control": "no-store"})
+
+
 def get_project_item_file(request: Request) -> FileResponse:
     project = requested_project(request)
     item = project_media.get_item(project, request.path_params["item_id"])
@@ -744,6 +757,8 @@ routes = [
     Route("/api/projects/{project_id}/items/{item_id}", update_project_item, methods=["PATCH"]),
     Route("/api/projects/{project_id}/items/{item_id}", delete_project_item, methods=["DELETE"]),
     Route("/api/projects/{project_id}/items/{item_id}/preview", preview_project_item_draft, methods=["POST"]),
+    Route("/api/projects/{project_id}/navi", ask_navi, methods=["POST"]),
+    Route("/api/projects/{project_id}/navi/apply", apply_navi_plan, methods=["POST"]),
     Route("/api/projects/{project_id}/items/{item_id}/{variant}", get_project_item_file),
     Route("/api/projects/{project_id}/album/preview", view_album),
     Route("/api/projects/{project_id}/album/cover", get_album_cover),

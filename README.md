@@ -69,3 +69,12 @@ Open [Fotofix](http://127.0.0.1:8000).
 - Choose **Download edited photo** to save a single full-size JPEG or a PNG with its transparency. Choose **Use as album cover** to give the album a large opening photo. The cover appears in the live preview and in both ZIP formats.
 - Choose **Preview album** to view the layout and captions. In the preview you can prepare a smaller preview ZIP or a full-quality ZIP. **Export album** starts the full-quality ZIP directly. Extract either ZIP and open `index.html` to use the album offline with its rendered photos and playable videos.
 - Click any album photo to open it full screen. Use the chevrons, arrow keys, or a swipe to browse the photos. Use **Close** or Escape to return to the gallery. The viewer works in the live preview and offline album.
+
+### Create with Navi
+
+Connect to Tailscale with the account that owns Navi. Set `FOTOFIX_NAVI_URL` to the HTTPS address you use to open Navi, such as `https://navi.example.ts.net`, before starting Fotofix. You can also put that address alone in `~/.config/fotofiks/navi-url`. The environment variable takes priority.
+
+- Open a project with media and choose **Plan with Navi**. For example, ask “Open with a quiet photo, build up to the concert, and use a warm film look throughout.” Navi can sequence all project copies across folders, choose a photo cover, and suggest titles, captions, styles and visual edits. Review the order and changes, then choose **Apply to project** to save them together. **Undo plan** is available until you close the confirmation. Folder assignments and originals stay intact.
+- In **Edit photo** or **Edit video**, choose **Navi**. Ask for a look or caption, or turn a photo into a postcard with a greeting and a sticker. **Apply to draft** adds one undoable edit. Adjust it before choosing **Save changes**.
+- **Ask Navi** sends your request and editing context to Navi’s saved chat. This includes filenames, current text and settings, plus album order and cover for project plans. Larger albums use shortened context to fit Navi’s 16,000-character message limit. If the list still cannot fit, use a smaller project.
+- Previews are off by default. Opt in to include a reduced photo, a video still, or a numbered preview sheet for up to 100 project items. Fotofix strips image metadata and sends no original files. Closing the dialog stops waiting for the reply. A submitted request may still finish in saved chat.

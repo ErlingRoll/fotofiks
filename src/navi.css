@@ -1,0 +1,98 @@
+.preview-head .navi-launch,
+.ff-editor-tabs .navi-launch {
+  flex: none;
+  gap: 5px;
+  color: var(--color-accent);
+  background: var(--tinted);
+  border-color: #514364;
+}
+
+.ff-editor-tabs .navi-launch:hover { background: #403357; }
+
+@container (max-width: 336px) {
+  .ff-editor-workbench .ff-editor-controls .ff-editor-tabs { gap: 2px; padding-inline: 6px; }
+  .ff-editor-workbench .ff-editor-tabs button { padding-inline: 3px; }
+  .ff-editor-workbench .ff-editor-tabs button:not(.navi-launch) svg { display: none; }
+}
+
+@container (max-width: 220px) {
+  .ff-editor-workbench .ff-editor-controls .ff-editor-tabs { padding-inline: 2px; }
+  .ff-editor-workbench .ff-editor-tabs button { font-size: 12px; }
+}
+
+.navi-dialog {
+  width: min(500px, calc(100% - 24px));
+  max-width: none;
+  max-height: calc(100dvh - 32px);
+  margin: auto;
+  border: 1px solid #443b55;
+  border-radius: 18px;
+  background: var(--surface);
+  color: var(--ink);
+  box-shadow: 0 22px 88px #08071199;
+  font-size: 14px;
+}
+
+.navi-dialog[open] { display: flex; flex-direction: column; }
+.navi-dialog::backdrop { background: #090812bc; backdrop-filter: blur(5px); }
+
+.navi-dialog header,
+.navi-dialog footer,
+.navi-ideas,
+.navi-share {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.navi-dialog header { padding: 18px 20px; border-bottom: 1px solid var(--edge); }
+.navi-dialog header p, .navi-hint { color: #b9b4c9; font-size: 12px; line-height: 1.55; }
+.navi-dialog h2 { font-weight: 680; font-size: 18px; letter-spacing: -0.025em; }
+.navi-dialog h3, .navi-dialog label, .navi-dialog h4 { font-weight: 620; }
+.navi-icon {
+  display: grid;
+  place-items: center;
+  width: 40px;
+  height: 40px;
+  border-radius: 12px;
+  background: #35294e;
+  color: var(--color-accent);
+}
+
+.navi-content {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 14px;
+  overflow: auto;
+  padding: 20px;
+  overflow-wrap: anywhere;
+}
+.navi-content textarea { display: block; margin-top: 8px; padding: 12px; resize: vertical; font-size: 14px; font-weight: 400; }
+.navi-ideas { flex-wrap: wrap; gap: 6px; }
+.navi-ideas button {
+  padding: 6px 10px;
+  background: var(--tinted);
+  border: 1px solid #413555;
+  border-radius: 18px;
+  color: var(--color-accent);
+  font-size: 12px;
+}
+.navi-ideas button:hover:enabled { background: #403456; }
+.navi-share { margin-block: 4px 6px; font-size: 13px; cursor: pointer; }
+.navi-share input { width: 16px; height: 16px; accent-color: var(--color-accent); }
+.navi-content ol { display: grid; gap: 7px; }
+.navi-content li { display: flex; gap: 12px; padding: 12px; border-radius: 10px; background: var(--raised); }
+.navi-content li img { width: 60px; height: 60px; flex: none; border-radius: 6px; object-fit: cover; }
+.navi-content li p { color: #d8d2e3; font-size: 13px; }
+.navi-content li p + p, .navi-content h4 + p { margin-top: 5px; }
+.navi-message, .navi-content li p { white-space: pre-wrap; }
+.navi-content h4 span, .navi-content strong { color: var(--color-accent); margin-right: 4px; font-weight: 620; }
+.navi-content h4 span { margin-left: 4px; font-size: 12px; }
+.navi-error { color: #ffb7bd; }
+.navi-dialog footer { justify-content: flex-end; flex-wrap: wrap; border-top: 1px solid var(--edge); padding: 14px 20px; }
+
+@media (max-width: 480px) {
+  .navi-dialog header, .navi-dialog footer, .navi-content { padding: 14px; }
+  .navi-dialog footer { gap: 6px; }
+  .navi-dialog footer .button { padding-inline: 8px; }
+}
