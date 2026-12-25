@@ -345,6 +345,13 @@ export default function App() {
     saveActiveProject(next)
   }, [])
 
+  function openReviewedAlbum(album: Project) {
+    chooseProject(album)
+    setView('project')
+    setBulkMode(false)
+    clearSelection()
+  }
+
   function handleProjectCreated(next: Project) {
     chooseProject(next)
     if (view !== 'library' || !checkedItems.length) {
@@ -849,12 +856,7 @@ export default function App() {
               </span>}
               actions={<>
                 <ShootAlbum items={bulkMode ? checkedItems : visibleItems} selected={bulkMode} hidden={hiddenCount}
-                  disabled={working || loading || !!progress || creatingProject} onOpen={album => {
-                    chooseProject(album)
-                    setView('project')
-                    setBulkMode(false)
-                    clearSelection()
-                  }} />
+                  disabled={working || loading || !!progress || creatingProject} onOpen={openReviewedAlbum} />
                 {(folderItems.length > 0 || bulkMode) && (
                   <button type="button" className="library-action select-mode" aria-pressed={bulkMode} onClick={() => {
                     setBulkMode(!bulkMode)
@@ -1003,15 +1005,21 @@ export default function App() {
             <PanelsTopLeft size={17} aria-hidden="true" />
             <h2 className="truncate" title={projectPreviewName}>{projectPreviewName ?? 'Project workspace'}</h2>
           </div>
-          {project && !!projectItems?.length && (
-            <Navi key={project.id} disabled={working || creatingProject || !!editorItem} target={{
-              projectName: project.name, items: projectItems, coverItemId,
-              onApplied: result => {
-                setProjectItems(result.items)
-                setCoverItemId(result.coverItemId)
-                setProjectRevision(current => current + 1)
-              },
-            }} />
+          {view === 'project' && project && !!projectItems?.length && (
+            <div className="project-navi" key={project.id}>
+              <Navi disabled={working || creatingProject || !!editorItem} target={{
+                projectName: project.name, items: projectItems, coverItemId,
+                onApplied: result => {
+                  setProjectItems(result.items)
+                  setCoverItemId(result.coverItemId)
+                  setProjectRevision(current => current + 1)
+                },
+              }} />
+              {projectItems.some(item => item.kind === 'image') && (
+                <ShootAlbum project={project} items={projectItems} onOpen={openReviewedAlbum}
+                  disabled={working || creatingProject || !!editorItem} />
+              )}
+            </div>
           )}
         </div>
         <div className="preview-stage">

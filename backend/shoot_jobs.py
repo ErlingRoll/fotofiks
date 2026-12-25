@@ -13,6 +13,7 @@ from starlette.exceptions import HTTPException
 from starlette.responses import JSONResponse
 
 from . import navi, navi_style, project_edits, project_media, shoot
+from .capture import capture_key
 
 LOG = logging.getLogger(__name__)
 NO_CACHE = {"Cache-Control": "no-store"}
@@ -28,6 +29,7 @@ class Job:
     skipped: int = 0
     error: str = ""
     project: dict | None = None
+    sourceProjectId: str | None = None
     cancelled: bool = False
     task: asyncio.Task | None = None
 
@@ -84,6 +86,40 @@ def sources(library, groups, cache):
     return captures
 
 
+def project_sources(project: Path, expected: list[dict], cache: Path):
+    photos, _ = project_media.pin_items(project, cache, expected_photos=expected)
+    # Only consider versions actually copied into this project. Keep the project sequence.
+    matches = {}
+    frames = []
+    for item, path in photos:
+        source = {**item, "id": item["sourceId"]}
+        draft = {key: item[key] for key in ("adjustments", "title", "caption", "style", "overlay")}
+        frame = shoot.Frame(0, 0, source, path, cache, draft=draft)
+        frames.append(frame)
+        if path.suffix in (".arw", ".jpg", ".jpeg"):
+            key = capture_key(path, Path(item["name"]).stem)
+            if key:
+                matches.setdefault((item["folderId"], key), []).append(frame)
+
+    companions = {}
+    for pair in matches.values():
+        if len(pair) == 2 and sum(frame.path.suffix == ".arw" for frame in pair) == 1:
+            companions[pair[0].source["id"]] = pair[1]
+    groups = []
+    number = 0
+    for frame in frames:
+        if frame.number:
+            continue
+        group = [frame]
+        if other := companions.get(frame.source["id"]):
+            group.append(other)
+        groups.append(group)
+        for version in group:
+            number += 1
+            version.number, version.capture = number, len(groups)
+    return groups
+
+
 def stage(job, cache, result, brief, count):
     design, selected, frames, review = result
     record = {"id": job.id, "name": design["title"], "review": review,
@@ -111,9 +147,19 @@ async def run(job, library, host, groups, brief, maximum):
         staging.mkdir(parents=True, exist_ok=True)
         with TemporaryDirectory(dir=staging) as temp:
             cache = Path(temp)
-            captures = await local(sources, library, groups, cache)
-            prefs = await local(navi_style.preferences, projects / job.id)
+            if job.sourceProjectId:
+                project = project_edits.project_directory(projects, job.sourceProjectId)
+                captures = await local(project_sources, project, groups, cache)
+            else:
+                project = projects / job.id
+                captures = await local(sources, library, groups, cache)
+            prefs = await local(navi_style.preferences, project)
             style = {"personal": prefs["notes"]}
+            if job.sourceProjectId:
+                style["project direction"] = prefs["direction"]
+                if prefs["learning"] and prefs["albumLook"]:
+                    style["approved look"] = prefs["albumLook"]
+                brief = brief or prefs["direction"]
             if prefs["learning"]:
                 style["choices"] = prefs["lessons"][:6]
             director = shoot.Director(job, host, brief, min(maximum, len(captures)), style)
@@ -144,12 +190,19 @@ async def endpoint(request, library):
         return JSONResponse(active.report(), headers=NO_CACHE)
     if active and active.state == "running":
         raise HTTPException(409, "Navi is already making an album.")
-    groups = body.get("groups")
+    project_id = body.get("projectId")
+    if "projectId" in body:
+        if not isinstance(project_id, str) or "groups" in body:
+            raise HTTPException(400, "Choose a single project as the album source.")
+        project_edits.project_directory(library / ".projects", project_id)
+        groups = body.get("items")
+    else:
+        groups = body.get("groups")
     maximum = body.get("maximum", 40)
     if not isinstance(groups, list) or not groups or type(maximum) is not int or not 1 <= maximum <= shoot.MAX_BOOK:
         raise HTTPException(400, "Select a shoot and a limit between 1 and 60 photos.")
     brief = project_media.read_text(body, "brief", 400) if "brief" in body else ""
     host = navi.configured_host()
-    active = Job(total=len(groups))
+    active = Job(total=len(groups), sourceProjectId=project_id)
     active.task = asyncio.create_task(run(active, library, host, groups, brief, maximum))
     return JSONResponse(active.report(), status_code=202, headers=NO_CACHE)

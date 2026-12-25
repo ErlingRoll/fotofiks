@@ -5,6 +5,7 @@ from pathlib import Path
 
 import numpy as np
 from PIL import Image, ImageDraw, ImageOps
+from starlette.exceptions import HTTPException
 
 from . import navi_preview, project_edits, project_media
 
@@ -18,6 +19,7 @@ class Frame:
     cache: Path
     metrics: dict | None = None
     fingerprint: int = 0
+    draft: dict | None = None
 
     def picture(self, which: str) -> Path:
         return self.cache / f"{self.number}-{which}.jpg"
@@ -77,8 +79,19 @@ def inspect(image: Image.Image, frame: Frame, label: str) -> dict:
             "point": [round(x * 100), round(y * 100)], "flags": flags}
 
 
+def starting_image(frame: Frame, *, detail: bool = False) -> Image.Image:
+    if frame.draft:
+        settings = frame.draft["adjustments"]
+        if settings != project_edits.DEFAULT_ADJUSTMENTS or frame.draft.get("overlay"):
+            try:
+                return project_edits.render(frame.path, settings, overlay=frame.draft.get("overlay"))
+            except HTTPException as error:
+                raise ValueError("Could not render this project photo.") from error
+    return project_edits.load_image(frame.path if detail else project_media.photo_preview_source(frame.path))
+
+
 def analyze(frame: Frame):
-    with project_edits.load_image(project_media.photo_preview_source(frame.path)) as image:
+    with starting_image(frame) as image:
         frame.metrics = inspect(image, frame, "before")
         small = np.asarray(image.convert("L").resize((9, 8)))
         frame.fingerprint = int.from_bytes(np.packbits(small[:, 1:] > small[:, :-1]).tobytes())
@@ -97,7 +110,7 @@ def render_proof(frame: Frame, item: dict) -> dict:
 
 
 def zoom(frame: Frame, x: int, y: int):
-    with project_edits.load_image(frame.path) as image:
+    with starting_image(frame, detail=True) as image:
         flatten(crop(image, x / 100, y / 100)).save(frame.picture("zoom"), quality=96)
 
 

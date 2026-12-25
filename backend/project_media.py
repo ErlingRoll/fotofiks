@@ -321,18 +321,34 @@ def pin_file(source: Path, destination: Path) -> None:
         shutil.copyfile(source, destination)
 
 
+def pin_items(project: Path, temporary: Path, *, expected_photos: list[dict] | None = None):
+    """Freeze sources and settings together, even if a copy is removed while a job runs."""
+    originals = []
+    with transaction(project) as database:
+        cover_id = current_cover(database)
+        items = load_items(database)
+        if expected_photos is not None:
+            items = [item for item in items if item["kind"] == "image"]
+            if not items or [display_item(item) for item in items] != expected_photos:
+                raise HTTPException(409, "Project photos changed. Reload the project and try again.")
+        for item in items:
+            source = original_path(project, item)
+            folder = temporary / item["id"]
+            folder.mkdir()
+            pinned = folder / source.name
+            pin_file(source, pinned)
+            if expected_photos is not None and source.suffix == ".arw":
+                preview = source.with_name(RAW_PREVIEW)
+                if preview.is_file():
+                    pin_file(preview, folder / RAW_PREVIEW)
+            originals.append((display_item(item), pinned))
+    return originals, cover_id
+
+
 @contextmanager
 def snapshot(project: Path) -> Iterator[tuple[list[tuple[dict, Path]], str | None]]:
     with TemporaryDirectory(dir=project) as temporary:
-        originals = []
-        with transaction(project) as database:
-            cover_id = current_cover(database)
-            for item in load_items(database):
-                source = original_path(project, item)
-                pinned = Path(temporary) / f'{item["id"]}{source.suffix}'
-                pin_file(source, pinned)
-                originals.append((display_item(item), pinned))
-        yield originals, cover_id
+        yield pin_items(project, Path(temporary))
 
 
 def photo_preview_source(source: Path) -> Path:

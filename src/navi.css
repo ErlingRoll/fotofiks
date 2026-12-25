@@ -1,3 +1,19 @@
+.preview { container-name: project-preview; container-type: inline-size; }
+.project-navi { display: flex; flex: none; align-items: center; gap: 8px; }
+
+@container project-preview (max-width: 500px) {
+  .preview-head:has(.project-navi .button-primary) {
+    flex-wrap: wrap;
+    padding: 9px 12px;
+  }
+  .project-navi:has(.button-primary) { width: 100%; }
+  .project-navi:has(.button-primary) .button { flex: auto; padding-inline: 5px; gap: 4px; }
+}
+@container project-preview (max-width: 365px) {
+  .project-navi:has(.button-primary) .button { font-size: 12px; }
+  .project-navi:has(.button-primary) .button svg { display: none; }
+}
+
 .preview-head .navi-launch,
 .ff-editor-tabs .navi-launch {
   flex: none;

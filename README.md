@@ -79,6 +79,14 @@ Connect to Tailscale with the account that owns Navi. Set `FOTOFIX_NAVI_URL` to 
 - **Ask Navi** sends your request and editing context to Navi’s saved chat. This includes filenames, current text and settings, plus album order and cover for project plans. Larger albums use shortened context to fit Navi’s 16,000-character message limit. If the list still cannot fit, use a smaller project.
 - **Previews are on by default.** Fotofix includes a reduced photo, a video still or a numbered sheet of up to 100 project items. It strips metadata and keeps originals local. Uncheck the preview box for a text-only request. Projects above 100 items use text only. Closing the dialog stops waiting, but a submitted request may still finish in saved chat.
 
+#### Make a book from an open project
+
+Choose **Make album with Navi** beside **Plan with Navi** in the Project header. Navi considers the saved photos across all project folders, even when you are browsing one folder. She skips videos. Only versions in the project are used, so library files can be offline. Matching RAW and JPEG copies in the same folder count as one capture.
+
+Add an optional brief, set a photo limit and choose **Create reviewed album**. The starting previews reflect your saved edits. Navi receives those previews, detail crops, saved settings, titles, caption excerpts and project direction in saved chat. She selects, develops and reviews a separate album. The original project keeps its order, folders, cover and edits. Return to the source project for **Album progress** or **Album ready**, then choose **Open project** to work on the result.
+
+For changes to the open project itself, use **Plan with Navi**. For one photo, use **Edit photo** and choose **Navi**.
+
 #### Make a book from a shoot
 
 1. Import the shoot into **Library**. Browse to the folder or filter the grid. Choose **Make album with Navi** to include all visible photos. For a subset, use **Select** first. Checked items stay selected across filters, including hidden selections. Videos are skipped.

@@ -6,17 +6,15 @@ import re
 import sqlite3
 from contextlib import contextmanager
 from datetime import datetime, timezone
-from functools import lru_cache
 from io import BytesIO
 from pathlib import Path
-from struct import error as StructError
 from tempfile import TemporaryDirectory
 from threading import Lock
 from unicodedata import category, normalize
 from uuid import uuid4
 
 import anyio
-from PIL import ExifTags, Image, ImageOps
+from PIL import Image, ImageOps
 from starlette.applications import Starlette
 from starlette.concurrency import run_in_threadpool
 from starlette.exceptions import HTTPException
@@ -26,6 +24,7 @@ from starlette.responses import FileResponse, JSONResponse, Response
 from starlette.routing import Mount, Route
 from starlette.staticfiles import StaticFiles
 
+from .capture import capture_key
 from . import navi, navi_plan, navi_style, shoot_jobs
 from . import album_export, library_folders, organization, photo_overlay, project_edits, project_media, sd_cards
 
@@ -90,40 +89,6 @@ def raw_preview(directory: Path) -> Path:
 
 def read_item(directory: Path) -> dict:
     return json.loads((directory / "item.json").read_text(encoding="utf-8"))
-
-
-def capture_fields(exif: Image.Exif) -> tuple:
-    tags = ExifTags.Base
-    capture = exif.get_ifd(ExifTags.IFD.Exif)
-    return (
-        exif.get(tags.Make), exif.get(tags.Model), capture.get(tags.DateTimeOriginal),
-        capture.get(tags.SubsecTimeOriginal), capture.get(tags.OffsetTimeOriginal),
-        capture.get(tags.BodySerialNumber),
-    )
-
-
-@lru_cache(maxsize=8192)
-def capture_key(original: Path, stem: str) -> str | None:
-    try:
-        if original.suffix == ".arw":
-            # ARW stores EXIF in a TIFF directory even though Pillow cannot open its RAW pixels.
-            exif = Image.Exif()
-            with original.open("rb") as file:
-                exif.load_from_fp(file)
-                fields = capture_fields(exif)
-        else:
-            with Image.open(original) as image:
-                fields = capture_fields(image.getexif())
-    except (OSError, ValueError, SyntaxError, TypeError, StructError, Image.DecompressionBombError):
-        return None
-
-    make, model, taken_at, *details = (
-        value.strip().casefold() if isinstance(value, str) else "" for value in fields
-    )
-    if not make or not model or not re.fullmatch(r"\d{4}:\d{2}:\d{2} \d{2}:\d{2}:\d{2}", taken_at):
-        return None
-    identity = json.dumps([stem.casefold(), make, model, taken_at, *details])
-    return hashlib.sha256(identity.encode()).hexdigest()
 
 
 def library_item(item: dict, labels: dict, placements: dict) -> dict:

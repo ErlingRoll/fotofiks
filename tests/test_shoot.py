@@ -63,6 +63,118 @@ class ShootTest(unittest.TestCase):
         self.assertEqual(replies, [])
         self.assertEqual(list((self.projects / ".staging").iterdir()), [])
 
+    def project_with_copies(self):
+        project = self.projects / project_edits.create_project(self.projects, "Private project")["id"]
+        sources = []
+        for key, in self.groups:
+            folder = self.library / key
+            sources.append((project_edits.read_record(folder / "item.json"), folder / "original.jpg"))
+        project_media.add_items(project, sources)
+        return project
+
+    def test_project_job_starts_from_saved_copies_and_leaves_source_untouched(self):
+        project = self.project_with_copies()
+        first, second, third = project_media.list_items(project)
+        folder = project_media.create_folder(project, {"name": "Trees"})
+        settings = project_edits.DEFAULT_ADJUSTMENTS | {"crop": "square", "warmth": 21}
+        first = project_media.update_item(project, first["id"], {
+            "adjustments": settings, "title": "Pines", "caption": "Soft light " * 80,
+            "overlay": {"icon": "flower", "text": "June"}, "style": "artsy", "folderId": folder["id"],
+        })
+        project_media.set_cover(project, third["id"])
+        video = self.library / "clip.mov"
+        video.write_bytes(b"skipped")
+        project_media.add_items(project, [({"id": "clip", "kind": "video", "size": 7,
+                                            "name": video.name, "extension": ".mov"}, video)])
+        before = project_media.album_contents(project)
+        navi_style.preferences(project, {"direction": "Quiet summer", "notes": "Warm greens", "learning": True})
+        for key, in self.groups:
+            (self.library / key / "original.jpg").unlink()
+        replies = [{"inspect": [[1, 50, 50]]}, {"keep": [1, 2]}, design([2, 1]),
+                   {"edits": {"1": {"adjustments": {"contrast": 12}}}}, APPROVE, APPROVE]
+
+        async def answer(host, data, request):
+            self.assertEqual(len(list(self.projects.glob("*/project.json"))), 1)
+            self.assertNotIn(project.name, data["prompt"])
+            self.assertNotIn("private-1.jpg", data["prompt"])
+            self.assertIn("Quiet summer", data["prompt"])
+            self.assertIn("Warm greens", data["prompt"])
+            if "Development." in data["prompt"]:
+                self.assertIn("Pines", data["prompt"])
+                self.assertIn('"warmth":21', data["prompt"])
+            return json.dumps(replies.pop(0))
+
+        async def start():
+            response = await shoot_jobs.endpoint(AsyncMock(method="POST"), self.library)
+            self.assertEqual(response.status_code, 202)
+            self.assertEqual(json.loads(response.body)["sourceProjectId"], project.name)
+            await shoot_jobs.active.task
+            return shoot_jobs.active
+
+        body = {"projectId": project.name, "items": [first, second, third], "maximum": 2}
+        with (patch.object(shoot_jobs, "active", None), patch.object(navi, "saved_reply", answer),
+              patch.object(navi, "configured_host", return_value="test"),
+              patch.object(project_edits, "read_payload", return_value=body)):
+            job = asyncio.run(start())
+        self.assertEqual(job.state, "ready", job.error)
+        self.assertFalse(replies)
+        self.assertEqual(project_media.album_contents(project), before)
+        self.assertEqual(job.project["captures"], 3)
+        self.assertEqual(job.project["brief"], "Quiet summer")
+        result, cover = project_media.album_contents(self.projects / job.id)
+        self.assertEqual([i["sourceId"] for i in result], [second["sourceId"], first["sourceId"]])
+        self.assertEqual(cover, result[0]["id"])
+        self.assertEqual(result[1]["adjustments"], settings | {"contrast": 12, "preset": "custom"})
+        for key in ("title", "caption", "overlay", "style"):
+            self.assertEqual(result[1][key], first[key])
+        self.assertIsNone(result[1]["folderId"])
+        self.assertFalse(list((self.projects / ".staging").iterdir()))
+
+    def test_project_snapshot_uses_saved_render_and_survives_source_removal(self):
+        project = self.project_with_copies()
+        first = project_media.list_items(project)[0]
+        project_media.update_item(project, first["id"], {
+            "adjustments": project_edits.DEFAULT_ADJUSTMENTS | {"crop": "square", "saturation": -100},
+        })
+        expected = project_media.list_items(project)
+        with TemporaryDirectory() as folder:
+            frame = shoot_jobs.project_sources(project, expected, Path(folder))[0][0]
+            project_media.remove_item(project, first["id"])
+            shoot_proof.analyze(frame)
+            shoot_proof.zoom(frame, 50, 50)
+            with Image.open(frame.picture("before")) as preview, Image.open(frame.picture("zoom")) as detail:
+                self.assertEqual(preview.size, (420, 420))
+                self.assertEqual(len(set(detail.getpixel((100, 100)))), 1)
+
+    def test_stale_or_foreign_project_photos_never_reach_navi(self):
+        project = self.project_with_copies()
+        photos = project_media.list_items(project)
+        project_media.update_item(project, photos[0]["id"], {"title": "New"})
+        self.job.sourceProjectId = project.name
+        with patch.object(navi, "saved_reply") as answer:
+            asyncio.run(shoot_jobs.run(self.job, self.library, "test", photos, "", 40))
+            answer.assert_not_awaited()
+        self.assertEqual(self.job.state, "failed")
+        self.assertIn("changed", self.job.error)
+        for body in ({"projectId": "../", "items": photos}, {"projectId": project.name, "groups": self.groups},
+                     {"projectId": project.name, "items": []}, {"projectId": True, "items": photos}):
+            with (patch.object(project_edits, "read_payload", return_value=body), self.assertRaises(HTTPException)):
+                asyncio.run(shoot_jobs.endpoint(AsyncMock(method="POST"), self.library))
+
+    def test_project_pairs_only_matching_versions_in_the_project(self):
+        project = self.project_with_copies()
+        raw = self.source(4, ".arw")
+        folder = self.library / raw
+        project_media.add_items(project, [(project_edits.read_record(folder / "item.json"), folder / "original.arw")])
+        expected = project_media.list_items(project)
+        with TemporaryDirectory() as tmp, patch.object(shoot_jobs, "capture_key", side_effect=["same", "b", "c", "same"]):
+            groups = shoot_jobs.project_sources(project, expected, Path(tmp))
+            self.assertEqual([len(group) for group in groups], [2, 1, 1])
+            self.assertEqual([v.source["id"] for v in groups[0]], [expected[0]["sourceId"], raw])
+            self.assertEqual([v.number for group in groups for v in group], [1, 2, 3, 4])
+            with self.assertRaises(ValueError):
+                shoot.choose([1, 2], shoot.numbered(groups[0]), 2)
+
     def test_revisions_require_fresh_visual_approval_and_preserve_library(self):
         prefs = {"direction": "", "notes": "Keep skin natural", "learning": True}
         navi_style.preferences(self.projects / "old", prefs)
