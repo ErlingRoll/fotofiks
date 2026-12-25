@@ -1,10 +1,11 @@
 import { useEffect, useId, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
-import { LuLoaderCircle, LuSparkles, LuX } from 'react-icons/lu'
+import { LuLoaderCircle, LuSlidersHorizontal, LuSparkles, LuX } from 'react-icons/lu'
 import type { EditorDraft } from './editorHistory'
 import { readResponse } from './media'
 import type { ProjectItem } from './projectMedia'
 import { emptyPhotoOverlay } from './PhotoOverlayControls'
+import NaviStyle, { type Style } from './NaviStyle'
 import './navi.css'
 
 type Edit = Partial<Pick<ProjectItem, 'title' | 'caption' | 'style' | 'overlay' | 'adjustments'>>
@@ -13,6 +14,12 @@ interface Plan {
   order: string[]
   coverItemId: string | null
   changes: Record<string, Edit>
+}
+interface Suggestion extends Plan {
+  message: string
+  review?: string
+  reviewStatus?: 'refined' | 'confirmed' | 'unavailable'
+  comparisons?: Record<string, [string, string]>
 }
 interface AlbumResult {
   items: ProjectItem[]
@@ -64,12 +71,24 @@ function Details({ edit, original }: { edit: Edit; original: Edit }) {
   )
 }
 
+function Comparison({ images }: { images: [string, string] }) {
+  return (
+    <div className="navi-comparison">
+      {images.map((image, index) => <figure key={index}>
+        <img src={image} alt="" />
+        <figcaption>{index ? 'Proposed' : 'Before'}</figcaption>
+      </figure>)}
+    </div>
+  )
+}
+
 const projectIdeas = [
   ['Tell a story', 'Sequence these moments into a story, choose a cover and write short titles.'],
   ['Unify the look', 'Give the entire album a consistent, warm film look.'],
   ['Write captions', 'Write a brief, natural caption for each moment.'],
 ]
 const itemIdeas = [
+  ['Review my edit', 'Review this edit for exposure, color, sharpness and composition. Refine it only where helpful.'],
   ['Soft film', 'Give this a soft film look with gentle colors and lifted shadows.'],
   ['Write a caption', 'Write a short title and a personal caption in a playful style.'],
 ]
@@ -94,10 +113,13 @@ function NaviDialog({ target, close }: { target: Target; close: () => void }) {
   const request = useRef<AbortController | null>(null)
   const titleId = useId()
   const [prompt, setPrompt] = useState('')
-  const [includePreview, setIncludePreview] = useState(false)
+  const [includePreview, setIncludePreview] = useState(() => 'item' in target || target.items.length <= 100)
+  const [style, setStyle] = useState<Style | null>(null)
+  const [editingStyle, setEditingStyle] = useState(false)
+  const [notice, setNotice] = useState('')
   const [busy, setBusy] = useState<'asking' | 'saving' | null>(null)
   const [error, setError] = useState('')
-  const [plan, setPlan] = useState<(Plan & { message: string }) | null>(null)
+  const [plan, setPlan] = useState<Suggestion | null>(null)
   const [undo, setUndo] = useState<Plan | null>(null)
   const single = 'item' in target
   const items = single ? [target.item] : target.items
@@ -119,19 +141,45 @@ function NaviDialog({ target, close }: { target: Target; close: () => void }) {
     }
   }, [])
 
+  useEffect(() => {
+    const controller = new AbortController()
+    fetch(url + '/style', { signal: controller.signal })
+      .then(response => readResponse<Style>(response, 'Could not load your style.'))
+      .then(setStyle)
+      .catch(() => { if (!controller.signal.aborted) setError('Could not load your style. Reopen Navi to retry.') })
+    return () => controller.abort()
+  }, [url])
+
+  async function reject() {
+    if (!plan || busy) return
+    setBusy('saving')
+    setError('')
+    try {
+      await post(url + '/reject', { changes: plan.changes })
+      setPlan(null)
+      setNotice('Navi will use this as an example of a look to avoid.')
+      const response = await fetch(url + '/style')
+      setStyle(await readResponse<Style>(response, 'Could not refresh your style.'))
+    } catch (e) {
+      setError(e instanceof Error ? e.message : 'Could not save your feedback.')
+    } finally {
+      setBusy(null)
+    }
+  }
+
   async function ask() {
     if (busy || !prompt.trim()) return
     const controller = new AbortController()
     request.current = controller
     setBusy('asking')
+    setNotice('')
     setError('')
     try {
       const scope = single ? { itemId: target.item.id, draft: editorDraft(target) }
         : { items, coverItemId: target.coverItemId }
-      const result = await post<Plan & { message: string }>(url,
+      const result = await post<Suggestion>(url,
         { ...scope, prompt, includePreview }, controller.signal)
       setPlan(result)
-      setIncludePreview(false)
     } catch (e) {
       if (!controller.signal.aborted) setError(e instanceof Error ? e.message : 'Could not reach Navi.')
     } finally {
@@ -146,6 +194,7 @@ function NaviDialog({ target, close }: { target: Target; close: () => void }) {
       const { adjustments, overlay, ...text } = action.changes[target.item.id]
       const draft = target.draft
       target.onEdit({
+        naviSuggestion: adjustments ?? draft.adjustments,
         adjustments: adjustments ?? draft.adjustments, text: { ...draft.text, ...text },
         overlay: overlay === undefined ? draft.overlay : overlay ?? emptyPhotoOverlay,
       })
@@ -155,7 +204,9 @@ function NaviDialog({ target, close }: { target: Target; close: () => void }) {
     setBusy('saving')
     setError('')
     try {
-      const result = await post<AlbumResult>(url + '/apply', action)
+      const result = await post<AlbumResult>(url + '/apply', undo ?? {
+        revision: action.revision, order: action.order, coverItemId: action.coverItemId, changes: action.changes,
+      })
       target.onApplied(result)
       if (undo) close()
       else setUndo(result.undo)
@@ -177,32 +228,53 @@ function NaviDialog({ target, close }: { target: Target; close: () => void }) {
       <header>
         <span className="navi-icon"><LuSparkles size={20} aria-hidden="true" /></span>
         <div className="min-w-0 flex-1">
-          <h2 id={titleId}>{single ? 'Create with Navi' : 'Plan with Navi'}</h2>
+          <h2 id={titleId}>{editingStyle ? 'Style & art direction' : single ? 'Create with Navi' : 'Plan with Navi'}</h2>
           <p className="truncate">{single ? target.item.name : target.projectName + ' · ' + (items.length === 1 ? '1 item' : 'All ' + items.length + ' items')}</p>
         </div>
         <button type="button" className="icon-button" aria-label="Close Navi" onClick={close} disabled={busy === 'saving'}>
           <LuX size={20} aria-hidden="true" />
         </button>
       </header>
+      {editingStyle && style ? (
+        <NaviStyle url={url} style={style} onBack={() => setEditingStyle(false)} onSaved={updated => {
+          setStyle(updated)
+          setEditingStyle(false)
+          setNotice('Style saved.')
+        }} />
+      ) : <>
       <div className="navi-content">
         {undo ? <p role="status">Project saved. You can undo this plan until you close this window.</p> : plan ? (
           <>
             {plan.message && <p role="status" className="navi-message">{plan.message}</p>}
+            {plan.review && <section className="navi-review" aria-label="Navi’s self-review">
+              <h3><LuSparkles size={15} aria-hidden="true" />
+                {plan.reviewStatus === 'refined' ? 'Refined after review' : 'Reviewed by Navi'}</h3>
+              <p>{plan.review}</p>
+            </section>}
+            {plan.reviewStatus === 'unavailable' && <p className="navi-error" role="alert">
+              Visual review was unavailable. This is Navi’s first suggestion.
+            </p>}
             {changed && (
               <>
                 {!single && <h3>Proposed album order{!plan.coverItemId && ' · No cover'}</h3>}
                 <ol>
                   {plan.order.map((id, i) => {
                     const item = byId.get(id)!
+                    const comparison = plan.comparisons?.[id]
                     return <li key={id}>
-                      {!single && <img src={item.thumbnailUrl ?? undefined} loading="lazy" alt="" />}
-                      <div>
+                      {!single && !comparison && <img src={item.thumbnailUrl ?? undefined} loading="lazy" alt="" />}
+                      <div className="min-w-0 flex-1">
                         {!single && <h4>{i + 1}. {item.name} {id === plan.coverItemId && <span>Cover</span>}</h4>}
+                        {comparison && <Comparison images={comparison} />}
                         {plan.changes[id] && <Details edit={plan.changes[id]} original={single ? editorDraft(target) : item} />}
                       </div>
                     </li>
                   })}
                 </ol>
+                {style?.learning && !!Object.keys(plan.changes).length &&
+                  <button type="button" className="navi-dislike" onClick={reject} disabled={!!busy}>
+                    Not my style
+                  </button>}
                 <p className="navi-hint">{single ? 'Try this in the editor. You can undo it before saving.'
                   : 'Applying saves the changes to project copies. Originals stay untouched.'}</p>
               </>
@@ -210,6 +282,13 @@ function NaviDialog({ target, close }: { target: Target; close: () => void }) {
           </>
         ) : (
           <>
+            <button className="navi-profile" type="button" disabled={!!busy || !style} onClick={() => setEditingStyle(true)}>
+              <LuSlidersHorizontal size={16} aria-hidden="true" />
+              Style &amp; art direction
+              <span>{style?.learning ? style.lessons.length ? style.lessons.length + ' learned' : 'Learning on'
+                : style ? 'Paused' : 'Loading…'}</span>
+            </button>
+            {notice && <p role="status" className="navi-hint">{notice}</p>}
             <label>What would you like to create?
               <textarea ref={field} className="field" rows={4} maxLength={2000} disabled={!!busy}
                 value={prompt} onChange={event => setPrompt(event.target.value)}
@@ -226,9 +305,10 @@ function NaviDialog({ target, close }: { target: Target; close: () => void }) {
                 {single ? video ? 'Include a video still' : 'Include a photo preview'
                   : items.length > 100 ? 'Preview sheets support up to 100 items' : 'Include a numbered sheet of previews'}
               </label>
-              <p className="navi-hint">Navi’s saved chat receives your request, {single
-                ? 'filename, draft text and settings' : 'project filenames, text, order, cover and settings'}.
-                {busy ? ' Closing stops waiting. Navi may still reply.' : ' Previews are optional.'}</p>
+              <p className="navi-hint">Navi’s saved chat receives your request, style, filenames, text and settings.
+                {includePreview ? ' With previews, Navi can compare her edits in a second message.'
+                  : ' No images or visual review.'}
+                {busy && ' Closing stops waiting. Navi may still reply.'}</p>
             </div>
           </>
         )}
@@ -254,6 +334,7 @@ function NaviDialog({ target, close }: { target: Target; close: () => void }) {
           </button>
         </>}
       </footer>
+      </>}
     </dialog>
   )
 }

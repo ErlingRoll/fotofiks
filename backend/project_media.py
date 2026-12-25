@@ -23,7 +23,7 @@ from starlette.concurrency import run_in_threadpool
 from starlette.exceptions import HTTPException
 from starlette.responses import FileResponse
 
-from . import library_folders, photo_overlay, project_edits, video_render
+from . import library_folders, navi_style, photo_overlay, project_edits, video_render
 
 
 LOG = logging.getLogger(__name__)
@@ -283,6 +283,10 @@ def update_item(project: Path, item_id: str, body: dict) -> dict:
             changes["folderId"] = require_folder(database, body["folderId"])
         if "overlay" in body:
             changes["overlay"] = photo_overlay.read_overlay(body["overlay"], item["kind"])
+        if "naviSuggestion" in body:
+            proposal = project_edits.read_adjustments({"adjustments": body["naviSuggestion"]})
+            saved = {key: value for key, value in changes.items() if item.get(key) != value}
+            navi_style.record(database, project, "Saved edit", navi_style.describe([saved], proposal))
         item.update(changes)
         database.execute("UPDATE items SET record = ? WHERE id = ?", (json.dumps(item, ensure_ascii=False), item_id))
     return display_item(item)

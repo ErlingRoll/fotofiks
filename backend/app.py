@@ -26,7 +26,7 @@ from starlette.responses import FileResponse, JSONResponse, Response
 from starlette.routing import Mount, Route
 from starlette.staticfiles import StaticFiles
 
-from . import navi, navi_plan
+from . import navi, navi_plan, navi_style
 from . import album_export, library_folders, organization, photo_overlay, project_edits, project_media, sd_cards
 
 
@@ -657,6 +657,18 @@ async def preview_project_item_draft(request: Request) -> Response:
     return await run_in_threadpool(render_item_draft, requested_project(request), request.path_params["item_id"], body, layers)
 
 
+async def navi_preferences(request: Request) -> JSONResponse:
+    update = await project_edits.read_payload(request) if request.method == "PUT" else None
+    style = await run_in_threadpool(navi_style.preferences, requested_project(request), update)
+    return JSONResponse(style, headers={"Cache-Control": "no-store"})
+
+
+async def reject_navi_edit(request: Request) -> JSONResponse:
+    body = await project_edits.read_payload(request)
+    await run_in_threadpool(navi_plan.reject, requested_project(request), body)
+    return JSONResponse({})
+
+
 async def ask_navi(request: Request) -> JSONResponse:
     body = await project_edits.read_payload(request)
     plan = await navi.suggest(requested_project(request), body, request)
@@ -758,6 +770,8 @@ routes = [
     Route("/api/projects/{project_id}/items/{item_id}", delete_project_item, methods=["DELETE"]),
     Route("/api/projects/{project_id}/items/{item_id}/preview", preview_project_item_draft, methods=["POST"]),
     Route("/api/projects/{project_id}/navi", ask_navi, methods=["POST"]),
+    Route("/api/projects/{project_id}/navi/style", navi_preferences, methods=["GET", "PUT"]),
+    Route("/api/projects/{project_id}/navi/reject", reject_navi_edit, methods=["POST"]),
     Route("/api/projects/{project_id}/navi/apply", apply_navi_plan, methods=["POST"]),
     Route("/api/projects/{project_id}/items/{item_id}/{variant}", get_project_item_file),
     Route("/api/projects/{project_id}/album/preview", view_album),

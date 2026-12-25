@@ -11,7 +11,7 @@ from unittest.mock import AsyncMock, patch
 from PIL import Image
 from starlette.exceptions import HTTPException
 
-from backend import navi, navi_plan, project_edits, project_media
+from backend import navi, navi_plan, navi_preview, navi_style, project_edits, project_media
 
 
 class NaviTest(unittest.TestCase):
@@ -60,7 +60,7 @@ class NaviTest(unittest.TestCase):
 
     @patch("backend.navi.asyncio.sleep", new_callable=AsyncMock)
     @patch("backend.navi.exchange")
-    def test_saved_chat_polls_own_id_without_sending_media_by_default(self, exchange, sleep):
+    def test_saved_chat_polls_own_id_without_sending_media_when_disabled(self, exchange, sleep):
         calls = []
 
         def respond(host, path, data=None):
@@ -77,7 +77,7 @@ class NaviTest(unittest.TestCase):
             return {"reply": '{"edits":{"1":{"title":"Sunrise"}}}'}
 
         exchange.side_effect = respond
-        plan = self.ask(items=self.items, coverItemId=None)
+        plan = self.ask(items=self.items, coverItemId=None, includePreview=False)
         request_id = exchange.call_args_list[0].args[2]["id"]
         self.assertEqual(calls, ["/api/chat", *["/api/native/reply/" + request_id] * 2])
         self.assertEqual(plan["changes"], {self.photo["id"]: {"title": "Sunrise"}})
@@ -93,7 +93,7 @@ class NaviTest(unittest.TestCase):
         self.assertEqual(patch_data["adjustments"]["contrast"], 25)
         self.assertEqual(patch_data["adjustments"]["preset"], "custom")
         self.assertEqual(patch_data["overlay"]["point"], draft["overlay"]["point"])
-        data = saved.call_args.args[1]
+        data = saved.call_args_list[0].args[1]
         self.assertIn("Unsaved", data["prompt"])
         self.assertNotIn("Trip.mov", data["prompt"])
         with Image.open(BytesIO(b64decode(data["image"]["data"]))) as preview:
@@ -163,3 +163,114 @@ class NaviTest(unittest.TestCase):
         with self.assertRaises(HTTPException):
             navi_plan.apply_plan(self.project, plan)
         self.assertEqual(project_media.album_contents(self.project), (self.items, None))
+
+    @patch("backend.navi.saved_reply", new_callable=AsyncMock)
+    def test_photography_review_uses_rendered_draft_and_preserves_snapshot(self, saved):
+        navi_style.preferences(self.project, {"notes": "Soft light", "direction": "Deep blues", "learning": True})
+        saved.side_effect = [
+            '{"message":"Lift the shadows","edits":{"1":{"adjustments":{"brightness":35},"title":"Sunrise"}}}',
+            '{"message":"Whites clipped. I backed off.","edits":{"1":{"adjustments":{"brightness":12}}}}',
+        ]
+        plan = self.ask(itemId=self.photo["id"], draft={"title": "Early"})
+        first, second = [call.args[1] for call in saved.call_args_list]
+        for data in (first, second):
+            self.assertIn(navi_plan.SKILL, data["prompt"])
+            self.assertIn("Soft light", data["prompt"])
+            self.assertIn("Deep blues", data["prompt"])
+            self.assertIn('"readings"', data["prompt"])
+            self.assertLess(len(data["prompt"]), 16000)
+        self.assertIn('"brightness":35', second["prompt"])
+        with Image.open(BytesIO(b64decode(second["image"]["data"]))) as pair:
+            self.assertGreater(pair.getpixel((1450, 200))[1], pair.getpixel((480, 200))[1])
+            self.assertFalse(pair.getexif())
+        key = self.photo["id"]
+        self.assertEqual(plan["changes"][key]["title"], "Sunrise")
+        self.assertEqual(plan["changes"][key]["adjustments"]["brightness"], 12)
+        self.assertEqual(plan["reviewStatus"], "refined")
+        self.assertNotEqual(*plan["comparisons"][key])
+        self.assertEqual(project_media.list_items(self.project), self.items)
+        self.assertFalse(navi_style.preferences(self.project)["lessons"])
+
+    @patch("backend.navi.saved_reply", new_callable=AsyncMock)
+    def test_album_review_numbers_follow_proposed_sequence_and_undo_reverses_learning(self, saved):
+        saved.side_effect = [
+            '{"order":[2,1],"cover":1,"all":{"adjustments":{"warmth":24}}}',
+            '{"message":"Cool the first shot","edits":{"1":{"adjustments":{"warmth":5}}}}',
+        ]
+        with patch("backend.video_render.poster", return_value=project_media.original_path(
+                self.project, self.photo).read_bytes()):
+            plan = self.ask(items=self.items, coverItemId=None)
+        self.assertEqual(saved.await_count, 2)
+        second = saved.call_args.args[1]
+        self.assertLess(second["prompt"].index("Trip.mov"), second["prompt"].index("Morning.png"))
+        self.assertIn("image", second)
+        self.assertEqual(plan["coverItemId"], self.photo["id"])
+        self.assertEqual(plan["changes"][self.video["id"]]["adjustments"]["warmth"], 5)
+        self.assertEqual(plan["changes"][self.photo["id"]]["adjustments"]["warmth"], 24)
+        self.assertFalse(navi_style.preferences(self.project)["lessons"])
+        result = navi_plan.apply_plan(self.project, plan)
+        self.assertEqual(result["items"][0]["id"], self.video["id"])
+        self.assertIn("warmth", navi_style.preferences(self.project)["albumLook"])
+        saved.side_effect = None
+        saved.return_value = '{"message":"I would keep the palette."}'
+        self.ask(itemId=self.photo["id"], draft={}, includePreview=False)
+        self.assertIn("latest approved look in this project", saved.call_args.args[1]["prompt"])
+        navi_plan.apply_plan(self.project, result["undo"])
+        self.assertEqual(project_media.album_contents(self.project), (self.items, None))
+        self.assertFalse(navi_style.preferences(self.project)["lessons"])
+
+    @patch("backend.navi.saved_reply", new_callable=AsyncMock)
+    def test_no_preview_or_no_change_skips_second_turn(self, saved):
+        saved.return_value = '{"message":"Try a title","edits":{"1":{"title":"Hello"}}}'
+        with patch("backend.navi_preview.render") as render:
+            self.ask(itemId=self.photo["id"], draft={}, includePreview=False)
+            render.assert_not_called()
+        self.assertNotIn("image", saved.call_args.args[1])
+        self.assertIn(navi_plan.SKILL, saved.call_args.args[1]["prompt"])
+        saved.return_value = '{"message":"Keep this photo as it is."}'
+        self.assertFalse(self.ask(itemId=self.photo["id"], draft={})["changes"])
+        self.assertEqual(saved.await_count, 2)
+
+    @patch("backend.navi.saved_reply", new_callable=AsyncMock)
+    def test_failing_review_keeps_valid_first_pass_and_marks_unavailable(self, saved):
+        saved.side_effect = ['{"edits":{"1":{"adjustments":{"warmth":8}}}}', '{"order":[2,1]}']
+        plan = self.ask(itemId=self.photo["id"], draft={})
+        self.assertEqual(plan["reviewStatus"], "unavailable")
+        self.assertEqual(plan["changes"][self.photo["id"]]["adjustments"]["warmth"], 8)
+        self.assertEqual(project_media.list_items(self.project), self.items)
+
+    def test_image_readings_distinguish_clipping_and_detail(self):
+        flat = Image.new("RGB", (40, 40), "white")
+        self.assertEqual(navi_preview.readings(flat), [255, 0, 100, 255, 255, 255, 0])
+        flat.paste("black", (0, 0, 20, 40))
+        values = navi_preview.readings(flat)
+        self.assertEqual(values[1:3], [50, 50])
+        self.assertGreater(values[-1], 0)
+
+    @patch("backend.navi.saved_reply", new_callable=AsyncMock)
+    def test_style_is_local_to_library_direction_to_project_and_learning_can_be_paused(self, saved):
+        settings = {"notes": "Soft light", "direction": "Coast", "learning": True}
+        navi_style.preferences(self.project, settings)
+        second = self.project.parent / project_edits.create_project(self.project.parent, "Other")["id"]
+        self.assertEqual(navi_style.preferences(second)["notes"], "Soft light")
+        self.assertFalse(navi_style.preferences(second)["direction"])
+        warm = dict(self.photo["adjustments"], warmth=25)
+        navi_plan.reject(self.project, {"changes": {self.photo["id"]: {"adjustments": warm}}})
+        project_media.update_item(self.project, self.photo["id"], {
+            "adjustments": dict(warm, warmth=8), "naviSuggestion": warm, "caption": "Private family name",
+        })
+        history = navi_style.preferences(second)["lessons"]
+        self.assertIn("25 → 8", history[0])
+        self.assertIn("Rejected", history[1])
+        self.assertNotIn("Private", str(history))
+        self.assertNotIn("Morning.png", str(history))
+        saved.return_value = '{"message":"All set"}'
+        self.ask(itemId=self.photo["id"], draft={}, includePreview=False)
+        self.assertIn("25 → 8", saved.call_args.args[1]["prompt"])
+        navi_style.preferences(self.project, dict(settings, learning=False))
+        navi_plan.reject(self.project, {"changes": {self.photo["id"]: {"style": "playful"}}})
+        self.assertEqual(navi_style.preferences(self.project)["lessons"], history)
+        self.ask(itemId=self.photo["id"], draft={}, includePreview=False)
+        self.assertNotIn("25 → 8", saved.call_args.args[1]["prompt"])
+        navi_style.preferences(self.project, dict(settings, forget=True))
+        self.assertFalse(navi_style.preferences(second)["lessons"])

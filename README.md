@@ -77,4 +77,17 @@ Connect to Tailscale with the account that owns Navi. Set `FOTOFIX_NAVI_URL` to 
 - Open a project with media and choose **Plan with Navi**. For example, ask “Open with a quiet photo, build up to the concert, and use a warm film look throughout.” Navi can sequence all project copies across folders, choose a photo cover, and suggest titles, captions, styles and visual edits. Review the order and changes, then choose **Apply to project** to save them together. **Undo plan** is available until you close the confirmation. Folder assignments and originals stay intact.
 - In **Edit photo** or **Edit video**, choose **Navi**. Ask for a look or caption, or turn a photo into a postcard with a greeting and a sticker. **Apply to draft** adds one undoable edit. Adjust it before choosing **Save changes**.
 - **Ask Navi** sends your request and editing context to Navi’s saved chat. This includes filenames, current text and settings, plus album order and cover for project plans. Larger albums use shortened context to fit Navi’s 16,000-character message limit. If the list still cannot fit, use a smaller project.
-- Previews are off by default. Opt in to include a reduced photo, a video still, or a numbered preview sheet for up to 100 project items. Fotofix strips image metadata and sends no original files. Closing the dialog stops waiting for the reply. A submitted request may still finish in saved chat.
+- **Previews are on by default.** Fotofix includes a reduced photo, a video still or a numbered sheet of up to 100 project items. It strips metadata and keeps originals local. Uncheck the preview box for a text-only request. Projects above 100 items use text only. Closing the dialog stops waiting, but a submitted request may still finish in saved chat.
+
+#### Photography and self-review
+
+Fotofix loads [Navi’s photography skill](backend/skills/photography/SKILL.md) automatically. Try **Review my edit** to check a draft or **Tell a story** to plan the album. Navi uses preview brightness, near-black and near-white percentages, color averages and edge detail alongside her visual judgment. These readings describe the reduced image. Check fine focus at full resolution.
+
+When previews are on and Navi proposes changes, Fotofix renders them locally and sends one more saved-chat message with numbered before-and-after pairs in the proposed order. Navi can confirm or refine the result once. Review the final proposal before applying it. If review fails, the dialog identifies the unreviewed first suggestion.
+
+#### Teach Navi your style
+
+- Open **Style & art direction** in either dialog. Save personal preferences for this library and a separate brief for this project. Both guide photo and album requests. The current request takes priority.
+- With **Learn from my choices** enabled, saving a Navi-assisted edit records your final settings and any slider corrections. Applying an album records a summary of its look. **Undo plan** removes its entry. **Not my style** records a rejection without editing the project. Closing a suggestion or cancelling a draft teaches nothing.
+- Fotofix keeps your notes and the last 12 choice summaries in `.projects/navi.sqlite3` inside your local media directory. These summaries omit filenames, image data and caption contents. Navi receives your notes, up to six recent examples and the latest album reference in that history for this project. This guides each request without training model weights.
+- Turn learning off to stop recording and sharing examples. Your written notes still apply. You can edit those notes or clear local choice history independently. Clearing local history leaves prior messages in Navi’s saved chat.

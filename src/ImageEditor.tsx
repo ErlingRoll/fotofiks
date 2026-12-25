@@ -181,7 +181,7 @@ export function ProjectItemEditor({ project, item, onClose, onSaved, saveBlocked
     setSaveError('')
     try {
       onSaved(await updateProjectItem(project.id, item.id, {
-        ...text, adjustments, ...(video ? {} : { overlay: draftOverlay ? overlay : null }),
+        ...text, adjustments, naviSuggestion: history.draft.naviSuggestion, ...(video ? {} : { overlay: draftOverlay ? overlay : null }),
       }))
     } catch (error) {
       setSaveError(error instanceof Error ? error.message : 'Could not save this edit.')

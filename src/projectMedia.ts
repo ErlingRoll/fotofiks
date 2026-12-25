@@ -82,7 +82,7 @@ export async function removeProjectItem(projectId: string, itemId: string): Prom
 }
 
 export async function updateProjectItem(projectId: string, itemId: string,
-  patch: Partial<Pick<ProjectItem, 'title' | 'caption' | 'style' | 'folderId' | 'adjustments' | 'overlay'>>): Promise<ProjectItem> {
+  patch: Partial<Pick<ProjectItem, 'title' | 'caption' | 'style' | 'folderId' | 'adjustments' | 'overlay'>> & { naviSuggestion?: ImageAdjustments }): Promise<ProjectItem> {
   const response = await fetch(`${itemsUrl(projectId)}/${itemId}`, request('PATCH', patch))
   return readResponse(response, 'Could not save the changes.')
 }

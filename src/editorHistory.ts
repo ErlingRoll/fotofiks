@@ -6,6 +6,7 @@ export interface EditorDraft {
   adjustments: ImageAdjustments
   text: AlbumText
   overlay: PhotoOverlay
+  naviSuggestion?: ImageAdjustments
 }
 
 // Keep only settings in history. Rendered photos and video blobs can be large.
