@@ -65,7 +65,9 @@ def figure(item: dict, source: str, poster: str | None = None) -> str:
             f'<img src="{url}" alt="{label}" loading="lazy" decoding="async"></a>'
         )
     style = item["style"] if item["style"] in STYLES else "classic"
-    return f'<figure class="{style}">{media}{caption(item)}</figure>'
+    # Keep the project item's identity across edits, reordering and export qualities.
+    media_id = escape(item["id"], quote=True)
+    return f'<figure class="{style}" data-fotofiks-id="{media_id}">{media}{caption(item)}</figure>'
 
 
 def gallery(title: str, figures: list[str], cover_url: str | None = None) -> str:

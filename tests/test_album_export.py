@@ -127,6 +127,26 @@ class AlbumExportTests(unittest.TestCase):
         self.assertTrue(audio.startswith(b"RIFF"))
         self.assertGreater(len(audio), 500)
 
+    def test_export_identity_survives_edits_and_quality_changes(self):
+        photo = self.root / "flower.jpg"
+        Image.new("RGB", (1600, 1000), (90, 150, 210)).save(photo)
+        item, clip = self.add_items(photo, self.camera_clip((96, 64)))
+        files = []
+        for quality in ("preview", "full"):
+            if quality == "full":
+                project_media.update_item(self.project, item["id"], {
+                    "adjustments": project_edits.DEFAULT_ADJUSTMENTS | {"brightness": 15},
+                })
+            job_id = self.start_job(quality)
+            self.wait_for_job(job_id)
+            response = album_export.download_export(self.project, job_id)
+            with ZipFile(response.path) as archive:
+                html = archive.read("index.html").decode()
+                self.assertEqual(html.count(f'data-fotofiks-id="{item["id"]}"'), 1)
+                self.assertEqual(html.count(f'data-fotofiks-id="{clip["id"]}"'), 1)
+                files.append(archive.read("media/001.jpg"))
+        self.assertNotEqual(*files)
+
     def test_preview_zip_uses_smaller_renditions(self):
         photo = self.root / "wide.jpg"
         Image.new("RGB", (1800, 1200), (90, 150, 210)).save(photo)
