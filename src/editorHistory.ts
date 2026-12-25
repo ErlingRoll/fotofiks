@@ -17,14 +17,14 @@ export function startHistory(draft: EditorDraft) {
 type History = ReturnType<typeof startHistory>
 
 function sameFields<T extends object>(a: T, b: T) {
-  return a === b || (Object.keys(a) as (keyof T)[]).every((key) => a[key] === b[key])
+  return a === b || (Object.keys({ ...a, ...b }) as (keyof T)[]).every((key) => a[key] === b[key])
 }
 
 function sameDraft(a: EditorDraft, b: EditorDraft) {
   // The optional point is the only nested value in the three edit panels.
   const { point: left, ...overlay } = a.overlay
-  const right = b.overlay.point
-  return left?.x === right?.x && left?.y === right?.y && sameFields(overlay, b.overlay)
+  const { point: right, ...otherOverlay } = b.overlay
+  return left?.x === right?.x && left?.y === right?.y && sameFields(overlay, otherOverlay)
     && sameFields(a.adjustments, b.adjustments) && sameFields(a.text, b.text)
 }
 

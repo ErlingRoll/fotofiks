@@ -53,9 +53,9 @@ function editorDraft({ draft, item }: Extract<Target, { item: ProjectItem }>) {
 
 function Details({ edit, original }: { edit: Edit; original: Edit }) {
   const settings = edit.adjustments
-  const controls = settings && (Object.keys(settings) as (keyof typeof settings)[])
+  const controls = settings && (Object.keys({ ...original.adjustments, ...settings }) as (keyof typeof settings)[])
     .filter(key => key !== 'preset' && settings[key] !== original.adjustments?.[key])
-    .map(key => key + ' ' + (typeof settings[key] === 'boolean' ? (settings[key] ? 'on' : 'off') : settings[key]))
+    .map(key => key + ' ' + (typeof settings[key] === 'boolean' ? (settings[key] ? 'on' : 'off') : settings[key] ?? 'default'))
   const overlay = edit.overlay
   return (
     <>

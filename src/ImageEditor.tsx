@@ -7,6 +7,7 @@ import {
 import { recordEdit, startHistory, stepHistory, type AlbumText, type EditorDraft } from './editorHistory'
 import { previewPhotoLayers, previewProjectItem, updateProjectItem, type PhotoDraft, type PhotoOverlay, type ProjectItem } from './projectMedia'
 import type { ImageAdjustments, Project } from './projects'
+import DevelopControls from './DevelopControls'
 import Navi from './Navi'
 import PhotoDraftPreview from './PhotoDraftPreview'
 import PhotoOverlayControls, { emptyPhotoOverlay } from './PhotoOverlayControls'
@@ -331,8 +332,9 @@ export function ProjectItemEditor({ project, item, onClose, onSaved, saveBlocked
               </label>
             </section>
           )}
+          {!video && <DevelopControls settings={adjustments} change={applyAdjustments} end={endGroup} />}
           <button type="button" className="ff-editor-link ff-editor-reset"
-            onClick={() => applyAdjustments(defaults)}>Reset adjustments</button>
+            onClick={() => edit({ adjustments: defaults })}>Reset adjustments</button>
         </div>
       ) : panel === 'overlay' ? (
         <PhotoOverlayControls overlay={overlay} onChange={(value) => {

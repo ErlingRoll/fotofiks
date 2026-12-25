@@ -613,3 +613,8 @@ button.ff-editor-photo-badge:active { cursor: grabbing; }
     padding: 12px;
   }
 }
+
+.ff-develop { border-top: 1px solid var(--edge); padding-top: 12px; }
+.ff-develop summary { cursor: pointer; }
+.ff-develop summary span { color: var(--color-accent); font-weight: 400; }
+.ff-develop .ff-editor-adjustments { margin-top: 14px; }

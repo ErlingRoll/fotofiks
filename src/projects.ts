@@ -1,8 +1,13 @@
+import type { Development } from './DevelopControls'
 import { readResponse } from './media'
 
 export interface Project {
   id: string
   name: string
+  review?: string
+  selected?: number
+  captures?: number
+  skipped?: number
 }
 
 export interface ImageEdit {
@@ -15,7 +20,7 @@ export interface ImageEdit {
   previewUrl: string
 }
 
-export interface ImageAdjustments {
+export interface ImageAdjustments extends Development {
   brightness: number
   contrast: number
   saturation: number

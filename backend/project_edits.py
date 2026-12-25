@@ -12,7 +12,7 @@ from PIL import Image, ImageCms, ImageEnhance, ImageOps
 from starlette.exceptions import HTTPException
 from starlette.requests import Request
 
-from . import photo_overlay
+from . import develop, photo_overlay
 
 
 CROP_RATIOS = {"original": None, "square": (1, 1), "landscape": (3, 2), "portrait": (4, 5)}
@@ -101,7 +101,7 @@ def read_adjustments(body: dict) -> dict:
     preset = settings.get("preset", "custom")
     if not isinstance(preset, str) or preset not in PRESETS:
         raise HTTPException(400, "Choose an available look.")
-    return {key: settings.get(key, default) for key, default in DEFAULT_ADJUSTMENTS.items()} | {"preset": preset}
+    return {key: settings.get(key, default) for key, default in DEFAULT_ADJUSTMENTS.items()} | {"preset": preset} | develop.validate(settings)
 
 
 def to_rgb(image: Image.Image) -> Image.Image:
@@ -125,17 +125,25 @@ def to_rgb(image: Image.Image) -> Image.Image:
     return image.convert(output_mode)
 
 
-def load_image(source: Path) -> Image.Image:
+def load_image(source: Path, settings: dict | None = None, preview: bool = False) -> Image.Image:
     if source.suffix.lower() == ".arw":
         import rawpy
 
         try:
             with rawpy.imread(str(source)) as raw:
+                if settings:
+                    return develop.load_raw(raw, settings, preview)
                 return Image.fromarray(raw.postprocess(use_camera_wb=True))
         except rawpy.LibRawError as error:
             raise ValueError("Could not decode this RAW image.") from error
     with Image.open(source) as image:
-        return to_rgb(ImageOps.exif_transpose(image))
+        converted = to_rgb(ImageOps.exif_transpose(image))
+        if settings:
+            import numpy as np
+            if preview:
+                converted.thumbnail((2400, 2400))
+            return develop.process(np.asarray(converted), settings, linear=False)
+        return converted
 
 
 def warmth_offsets(warmth: int) -> tuple[int, int]:
@@ -149,8 +157,15 @@ def apply_warmth(image: Image.Image, warmth: int) -> Image.Image:
 
 
 def render(source: Path, settings: dict, preview: bool = False, *, overlay: dict | None = None) -> Image.Image:
+    if settings.keys() & develop.RANGES.keys():
+        with develop.RENDER_SLOT:
+            return _render(source, settings, preview, overlay, advanced=True)
+    return _render(source, settings, preview, overlay)
+
+
+def _render(source, settings, preview, overlay, advanced=False):
     try:
-        image = load_image(source)
+        image = load_image(source, settings if advanced else None, preview)
     except (ImportError, OSError, ValueError, SyntaxError, Image.DecompressionBombError) as error:
         raise HTTPException(422, "Could not open this image for editing.") from error
 
@@ -159,7 +174,10 @@ def render(source: Path, settings: dict, preview: bool = False, *, overlay: dict
     if settings["flip"]:
         image = ImageOps.mirror(image)
     ratio = CROP_RATIOS[settings["crop"]]
-    if ratio:
+    if advanced:
+        image = develop.geometry(image, settings, ratio)
+        image = develop.finish(image, settings)
+    elif ratio:
         width, height = image.size
         crop_width = max(1, min(width, round(height * ratio[0] / ratio[1])))
         crop_height = max(1, min(height, round(width * ratio[1] / ratio[0])))

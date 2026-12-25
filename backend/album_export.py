@@ -18,7 +18,7 @@ from starlette.concurrency import run_in_threadpool
 from starlette.exceptions import HTTPException
 from starlette.responses import FileResponse, HTMLResponse, JSONResponse
 
-from . import project_edits, project_media, video_render
+from . import album_book, project_edits, project_media, video_render
 
 
 LOG = logging.getLogger(__name__)
@@ -70,8 +70,30 @@ def figure(item: dict, source: str, poster: str | None = None) -> str:
     return f'<figure class="{style}" data-fotofiks-id="{media_id}">{media}{caption(item)}</figure>'
 
 
-def gallery(title: str, figures: list[str], cover_url: str | None = None) -> str:
-    if figures:
+def gallery(title: str, figures: list[str], cover_url: str | None = None, *, items: list[dict]) -> str:
+    design = album_book.theme(items)
+    classes = ""
+    if design:
+        palette, typography = design
+        classes = f"book {palette} {typography}"
+    if design:
+        count = len(items)
+        noun = "photo" if count == 1 else "photos"
+        if any(item["kind"] == "video" for item in items):
+            noun = "items"
+        summary = f'<p>{count} {noun}</p>'
+        blocks = []
+        chapter = 0
+        offset = 0
+        for group in album_book.spreads(items):
+            if heading := group[0].get("chapter"):
+                chapter += 1
+                blocks.append(f'<h2 class="chapter"><span>{chapter:02}</span>{escape(heading)}</h2>')
+            end = offset + len(group)
+            blocks.append(f'<div class="spread spread-{len(group)}">' + "".join(figures[offset:end]) + "</div>")
+            offset = end
+        body = "".join(blocks)
+    elif figures:
         label = "item" if len(figures) == 1 else "items"
         summary = f"<p>{len(figures)} {label}</p>"
         body = '<div class="gallery">' + "\n".join(figures) + "</div>"
@@ -83,7 +105,7 @@ def gallery(title: str, figures: list[str], cover_url: str | None = None) -> str
         url = escape(cover_url, quote=True)
         cover = (f'<div class="album-cover"><a class="album-photo" href="{url}" data-cover-photo '
                  f'aria-label="View cover photo full screen"><img src="{url}" alt=""></a></div>')
-    return TEMPLATE.substitute(title=escape(title), summary=summary, cover=cover, gallery=body, viewer=VIEWER_SCRIPT)
+    return TEMPLATE.substitute(classes=classes, title=escape(title), summary=summary, cover=cover, gallery=body, viewer=VIEWER_SCRIPT)
 
 
 def project_name(project: Path) -> str:
@@ -97,7 +119,7 @@ def album_preview(project: Path) -> HTMLResponse:
         figure(item, f"{base}/{item['id']}", item.get("thumbnailUrl"))
         for item in items
     ]
-    return HTMLResponse(gallery(project_name(project), figures, f'{base}/{cover_id}' if cover_id else None),
+    return HTMLResponse(gallery(project_name(project), figures, f'{base}/{cover_id}' if cover_id else None, items=items),
                         headers=ALBUM_SECURITY)
 
 
@@ -192,19 +214,27 @@ def write_archive(
     folder: Path, title: str, snapshot: list[tuple[dict, Path]], cover_id: str | None, job: ExportJob,
 ) -> None:
     figures = []
+    items = [item for item, _ in snapshot]
+    media = {}
     cover_url = None
     with ZipFile(folder / "album.zip", "w") as archive:
         for index, (item, source) in enumerate(snapshot, 1):
             try:
                 markup, url = archive_media(archive, folder, item, source, index, preview=job.quality == "preview")
                 figures.append(markup)
+                media[item["id"]] = url
                 if item['id'] == cover_id:
                     cover_url = url
             except HTTPException as error:
                 raise HTTPException(error.status_code, f'{item["name"]}: {error.detail}') from error
             with JOBS_LOCK:
                 job.completed = index
-        archive.writestr("index.html", gallery(title, figures, cover_url))
+        archive.writestr("index.html", gallery(title, figures, cover_url, items=items))
+        if album_book.theme(items) and all(item["kind"] == "image" for item in items):
+            target = folder / "book.pdf"
+            album_book.write_pdf(archive, target, title, items, cover_id, media)
+            archive.write(target, "book.pdf")
+            target.unlink()
 
 
 def build_export(

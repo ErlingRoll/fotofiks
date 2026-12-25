@@ -165,7 +165,8 @@ export default function AlbumControls({ project, hasItems, disabled, revision }:
                   ? `Preparing album · ${job.completed} of ${job.total} files` : 'Starting export…'}</>
                 : ready ? 'Album ZIP is ready. Extract it and open index.html.'
                   : job?.state === 'ready' && jobRevision !== revision ? 'The album changed. Prepare a new ZIP to include the latest edits.'
-                    : 'Both ZIPs include an offline gallery, photos, and videos.')}
+                    : project.review ? 'Both ZIPs include an offline gallery. Photo-only books also include a printable PDF.'
+                      : 'Both ZIPs include an offline gallery, photos, and videos.')}
             </div>
             <div className="album-export-controls">
               <label className="album-quality">

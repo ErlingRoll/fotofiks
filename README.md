@@ -79,7 +79,22 @@ Connect to Tailscale with the account that owns Navi. Set `FOTOFIX_NAVI_URL` to 
 - **Ask Navi** sends your request and editing context to Navi’s saved chat. This includes filenames, current text and settings, plus album order and cover for project plans. Larger albums use shortened context to fit Navi’s 16,000-character message limit. If the list still cannot fit, use a smaller project.
 - **Previews are on by default.** Fotofix includes a reduced photo, a video still or a numbered sheet of up to 100 project items. It strips metadata and keeps originals local. Uncheck the preview box for a text-only request. Projects above 100 items use text only. Closing the dialog stops waiting, but a submitted request may still finish in saved chat.
 
+#### Make a book from a shoot
+
+1. Import the shoot into **Library**. Browse to the folder or filter the grid. Choose **Make album with Navi** to include all visible photos. For a subset, use **Select** first. Checked items stay selected across filters, including hidden selections. Videos are skipped.
+2. Give Navi an optional brief and set a maximum of 1–60 keepers (default 40). Try “A quiet morning on the coast. Keep the blue light and use very few words.” Choose **Create reviewed album**. This starts a series of saved-chat requests. Previews, selected detail crops (including faces), visual measurements, your brief and style context go to Navi. Original files, filenames and EXIF stay local in this workflow.
+3. **Run in background** lets you keep browsing. Return to **Album progress** or **Album ready** in Library. One job runs at a time. Leave the API running and avoid other saved-chat requests during a long shoot. Closing the tab is fine. A backend restart interrupts an unfinished job. **Cancel album** stops further work. Already submitted turns can finish and remain in saved chat.
+4. Read the review and browse the result. **Open project** lets you change any keeper, add omitted shots from the library, reorder or remove copies, and export. The review describes the initial version. Both ZIPs for designed photo-only projects contain the offline gallery and a landscape A4 **book.pdf**. Use full quality for print. Adding video keeps the gallery and skips the PDF.
+
+Navi compares batches of 12 captures, including both versions of recognized Sony ARW/JPEG pairs. The first comparison uses the local RAW preview. Navi can request native crops, choose one version per capture and compare finalists across batches. She designs chapters, full-width images, pairs and trios, chooses the cover, typography and palette, then develops the selected sources. Each batch gets a full-size local render through the export encoder. Navi sees source and output previews, clipping measurements and detail crops centered near a detected face or the center. These checks can miss blinks, movement or poor focus.
+
+A separate visual review inspects a proof sheet of the whole sequence. Corrections get rendered and reviewed again. Each stage allows two revision rounds. Missing approval, invalid replies or cancellation leave no visible partial project. Only approved keepers are copied into a new project. Originals and existing projects stay intact. Thousands of captures can require many saved-chat turns and temporary disk space.
+
+For manual refinements open **Edit photo**. **Light & white balance** includes exposure in stops and separate shadow and highlight controls. **Tone curve & color** adjusts three tonal ranges and RGB channels. **Detail & lens** includes sharpening, noise reduction, radial distortion correction, straightening, zoom and crop center. **Radial mask** adjusts brightness in one feathered ellipse. Coordinates are percentages from the top left. Development uses a 16-bit linear RAW conversion with camera white balance before tone mapping. The lens control is manual and the RAW decoder supports Sony ARW.
+
 #### Photography and self-review
+
+Navi can recall relevant memories and recent context through her saved chat. For preferences that should always be included, use **Style & art direction**. Turning off local learning leaves saved-chat recall unchanged.
 
 Fotofix loads [Navi’s photography skill](backend/skills/photography/SKILL.md) automatically. Try **Review my edit** to check a draft or **Tell a story** to plan the album. Navi uses preview brightness, near-black and near-white percentages, color averages and edge detail alongside her visual judgment. These readings describe the reduced image. Check fine focus at full resolution.
 

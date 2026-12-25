@@ -1,0 +1,206 @@
+import asyncio
+import json
+import re
+import unittest
+from base64 import b64decode
+from io import BytesIO
+from pathlib import Path
+from tempfile import TemporaryDirectory
+from unittest.mock import AsyncMock, patch
+from zipfile import ZipFile
+
+from PIL import Image, ImageChops
+from starlette.exceptions import HTTPException
+
+from backend import (album_export, develop, navi, navi_plan, navi_style, project_edits, project_media,
+                     shoot, shoot_jobs, shoot_proof)
+
+
+def design(*rows):
+    return {"title": "Summer", "palette": "sand", "typography": "serif", "message": "Keep greens muted.",
+            "cover": rows[0][0], "spreads": [{"photos": row, "chapter": "Home" if not i else ""}
+                                            for i, row in enumerate(rows)]}
+
+
+APPROVE = {"approved": True, "message": "The first and last greens match."}
+
+
+class ShootTest(unittest.TestCase):
+    def setUp(self):
+        self.library = Path(self.enterContext(TemporaryDirectory()))
+        self.projects = self.library / ".projects"
+        self.projects.mkdir()
+        self.groups = [[self.source(i)] for i in range(1, 4)]
+        self.job = shoot_jobs.Job()
+        self.prompts = []
+
+    def source(self, i, ext=".jpg"):
+        key = f"{i:064x}"
+        directory = self.library / key
+        directory.mkdir()
+        photo = directory / ("original" + ext)
+        exif = Image.Exif()
+        exif[270] = "private"
+        Image.new("RGB", (640, 420), (50, 40*i, 90)).save(photo, "JPEG", exif=exif)
+        meta = {"name": f"private-{i}{ext}", "id": key, "kind": "image", "extension": ext,
+                "size": photo.stat().st_size}
+        (directory / "item.json").write_text(json.dumps(meta))
+        return key
+
+    def run_job(self, replies):
+        async def answer(host, data, request):
+            self.assertEqual(list(self.projects.glob("*/project.json")), [])
+            self.assertLessEqual(len(data["prompt"]), 16000)
+            self.assertIn(navi_plan.SKILL, data["prompt"])
+            self.assertNotIn("private", data["prompt"].replace("keep private information", ""))
+            with Image.open(BytesIO(b64decode(data["image"]["data"]))) as image:
+                self.assertFalse(image.getexif())
+                self.assertGreater(image.width, 50)
+            self.prompts.append(data["prompt"])
+            return json.dumps(replies.pop(0))
+        with patch.object(navi, "saved_reply", answer):
+            asyncio.run(shoot_jobs.run(self.job, self.library, "test", self.groups, "A summer book", 40))
+        self.assertEqual(replies, [])
+        self.assertEqual(list((self.projects / ".staging").iterdir()), [])
+
+    def test_revisions_require_fresh_visual_approval_and_preserve_library(self):
+        prefs = {"direction": "", "notes": "Keep skin natural", "learning": True}
+        navi_style.preferences(self.projects / "old", prefs)
+        originals = {f: f.read_bytes() for f in self.library.glob("*/original*")}
+        self.run_job([
+            {"inspect": [[1, 40, 30], [2, 20, 50]]}, {"keep": [3, 1, 2]}, design([3], [2, 1]),
+            {"edits": {"2": {"title": "Pines", "adjustments": {"exposure": 3, "maskLight": 10}}}},
+            {"approved": False, "message": "Lighten less", "edits": {"2": {"adjustments": {"exposure": 1}}}},
+            APPROVE, {"approved": False, "message": "Cut repetition", "design": design([2, 1])}, APPROVE,
+        ])
+        self.assertEqual(self.job.state, "ready", self.job.error)
+        self.assertTrue(all("Keep skin natural" in prompt for prompt in self.prompts))
+        self.assertEqual(sum("Technical review." in prompt for prompt in self.prompts), 2)
+        self.assertEqual(sum("Final album review." in prompt for prompt in self.prompts), 2)
+        project = self.projects / self.job.id
+        items, cover = project_media.album_contents(project)
+        self.assertEqual([item["sourceId"] for item in items], [self.groups[1][0], self.groups[0][0]])
+        self.assertEqual(items[0]["id"], cover)
+        self.assertEqual(items[0]["adjustments"]["exposure"], 1)
+        self.assertEqual(items[0]["title"], "Pines")
+        self.assertEqual(items[0]["layout"], "pair")
+        self.assertIn("spread-2", album_export.album_preview(project).body.decode())
+        self.assertEqual(navi_style.preferences(project)["direction"], "A summer book")
+        self.assertEqual(navi_style.preferences(project)["lessons"], [])
+        with project_media.snapshot(project) as (snapshot, cover):
+            album_export.write_archive(self.library, "Summer", snapshot, cover, album_export.ExportJob("a", project, "full"))
+        with ZipFile(self.library / "album.zip") as archive:
+            self.assertTrue(archive.read("book.pdf").startswith(b"%PDF"))
+            self.assertIn("Pines", archive.read("index.html").decode())
+        self.assertTrue(all(f.read_bytes() == original for f, original in originals.items()))
+
+    def test_final_grade_changes_repeat_technical_and_book_checks(self):
+        self.run_job([{"keep": [1]}, design([1]), {"edits": {}}, APPROVE,
+                      {"approved": False, "message": "Too cool", "edits": {"1": {"adjustments": {"temperature": 5}}}},
+                      APPROVE, APPROVE])
+        self.assertEqual(self.job.state, "ready", self.job.error)
+        self.assertEqual(sum("Technical review." in prompt for prompt in self.prompts), 2)
+        self.assertEqual(sum("Final album review." in prompt for prompt in self.prompts), 2)
+
+    def test_no_project_after_missing_or_contradictory_review(self):
+        self.run_job([{"keep": [1]}, design([1]), {"edits": {}}, APPROVE,
+                      {"message": "Nice"}, {"approved": True, "message": "Nice", "design": design([1])}])
+        self.assertEqual(self.job.state, "failed")
+        self.assertIn("final album review", self.job.error)
+        self.assertFalse(list(self.projects.glob("*/project.json")))
+
+    def test_cancellation_prevents_sending(self):
+        self.job.cancelled = True
+        self.run_job([])
+        self.assertEqual(self.job.state, "cancelled")
+        self.assertFalse(list(self.projects.glob("*/project.json")))
+
+    def test_large_shoot_batches_and_playoffs_stay_visual(self):
+        director = shoot.Director(self.job, "test", "", 40, {})
+        groups = [[shoot.Frame(i, i, {}, Path(), Path(), metrics={})] for i in range(1, 1001)]
+        sheets = []
+        def sheet(batch, mode):
+            sheets.append([f.number for f in batch])
+            return {"name": "contact.jpg", "data": "data"}
+        async def pick(host, data, request):
+            self.assertIn("image", data)
+            self.assertLess(len(data["prompt"]), 16000)
+            limit = int(re.search(r"Keep up to (\d+) distinct", data["prompt"])[1])
+            self.assertTrue(0 < limit <= len(sheets[-1]))
+            return json.dumps({"keep": sheets[-1][:limit]})
+        with patch.object(shoot_proof, "analyze", lambda f: f), patch.object(shoot_proof, "sheet", sheet), \
+                patch.object(navi, "saved_reply", pick):
+            frames = asyncio.run(director.shortlist(groups))
+            # 73 finalists leave a singleton batch, which still deserves a choice.
+            director.maximum = 60
+            smaller = asyncio.run(director.shortlist(groups[:73]))
+            self.assertEqual(len(smaller), 60)
+            self.assertIn(73, smaller)
+        self.assertEqual([n for batch in sheets[:84] for n in batch], list(range(1, 1001)))
+        self.assertEqual(len(frames), 60)
+
+    def test_pairing_rejects_both_versions_and_unknown_or_duplicate_picks(self):
+        self.groups[0].append(self.source(4, ".arw"))
+        frames = shoot.numbered([f for group in shoot_jobs.sources(self.library, self.groups, self.library) for f in group])
+        for numbers in ([1, 2], [1, 1], [True], [1, 9], []):
+            with self.assertRaises(ValueError):
+                shoot.choose(numbers, frames, 2)
+        self.assertEqual(shoot.choose([2], frames, 1)[0].path.suffix, ".arw")
+        for groups in ([[self.groups[1][0]]]*2, [["../"]], [self.groups[0][::-1]]):
+            with self.assertRaises(HTTPException):
+                shoot_jobs.sources(self.library, groups, self.library)
+
+    def test_bad_edits_never_publish(self):
+        self.run_job([{"keep": [1]}, design([1]), {"edits": {"1": {"adjustments": {"temperature": 120}}}},
+                      {"edits": {"1": {"path": "../"}}}])
+        self.assertEqual(self.job.state, "failed")
+        self.assertFalse(list(self.projects.glob("*/project.json")))
+
+    def test_active_job_rejects_concurrent_start_and_wrong_cancel(self):
+        with patch.object(shoot_jobs, "active", self.job), patch.object(project_edits, "read_payload", return_value={}):
+            for method in ("DELETE", "POST"):
+                with self.assertRaises(HTTPException) as error:
+                    asyncio.run(shoot_jobs.endpoint(AsyncMock(method=method), self.library))
+                self.assertEqual(error.exception.status_code, 409)
+            self.assertFalse(self.job.cancelled)
+
+    def test_transparent_pixels_stay_private_and_detail_is_native_scale(self):
+        path = self.library / "hidden.png"
+        frame = shoot.Frame(1, 1, {"extension": ".png"}, path, self.library)
+        with Image.new("RGBA", (800, 600), (255, 0, 0, 0)) as photo:
+            # A contrasting mark 100 pixels from center lets us measure the sheet scale.
+            photo.paste("white", (498, 295, 503, 306))
+            photo.save(path)
+            readings = shoot_proof.inspect(photo, frame, "after")
+        self.assertLess(readings["tone"][0], 30)
+        shoot_proof.analyze(frame)
+        shoot_proof.zoom(frame, 50, 50)
+        for label in ("before", "after", "before-detail", "after-detail", "zoom"):
+            with Image.open(frame.picture(label)) as image:
+                self.assertLess(image.getpixel((10, 10))[0], 30)
+        for mode, center_x in (("zoom", 1151), ("review", 1278)):
+            sheet = shoot_proof.sheet([frame] * 4, mode)
+            with Image.open(BytesIO(b64decode(sheet["data"]))) as image:
+                self.assertGreater(image.getpixel((center_x + 100, 220))[0], 230)
+                self.assertLess(image.getpixel((center_x + 96, 220))[0], 50)
+
+    def test_photo_controls_render_and_stay_in_range(self):
+        photo = self.library / self.groups[0][0] / "original.jpg"
+        with Image.open(photo) as im:
+            original = im.convert("RGB")
+        default = project_edits.DEFAULT_ADJUSTMENTS
+        for key, (low, high) in develop.RANGES.items():
+            for invalid in [low - 1, high + 1, True, "1"]:
+                with self.assertRaises(HTTPException):
+                    project_edits.read_adjustments({"adjustments": default | {key: invalid}})
+        for value in ("maskLight", "exposure", "temperature", "tint", "red", "curveLow", "shadows", "blacks"):
+            with project_edits.render(photo, default | {value: 20}) as changed:
+                self.assertTrue(ImageChops.difference(original, changed).getbbox(), value)
+        adjustment = default | {"crop": "square", "zoom": 20, "focusX": 80, "maskLight": 60, "distortion": 8,
+                                "straighten": 20, "denoise": 12, "sharpen": 10}
+        with project_edits.render(photo, adjustment) as changed:
+            self.assertEqual(changed.size, (378, 378))
+            self.assertGreater(changed.getpixel((189, 189))[0], changed.getpixel((0, 0))[0])
+        video = {"kind": "video", "adjustments": default}
+        with self.assertRaises(HTTPException):
+            navi_plan.suggested_edit(video, {"adjustments": {"highlights": -10}})

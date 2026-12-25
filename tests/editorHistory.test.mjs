@@ -44,3 +44,12 @@ test('at most 100 prior drafts are retained', () => {
   assert.equal(history.past.length, 100)
   assert.equal(history.past[0].text.title, '20')
 })
+
+test('adding then clearing optional development controls is undoable', () => {
+  const developed = { ...draft, adjustments: { brightness: 0, exposure: -4 } }
+  const first = recordEdit(startHistory(draft), developed, false)
+  assert.equal(first.draft, developed)
+  const reset = recordEdit(first, draft, false)
+  assert.equal(reset.draft, draft)
+  assert.equal(stepHistory(reset, 'undo').draft, developed)
+})

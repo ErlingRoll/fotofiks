@@ -83,6 +83,78 @@
     .artsy h2 { color: #e1d6ff; font-style: italic; }
     .empty { text-align: center; color: #c4bed3; }
 
+    .book {
+      --paper: #faf9f5;
+      --ink: #24261f;
+      --muted: #63675c;
+      --face: Georgia, "Times New Roman", serif;
+      --gutter: clamp(1.15rem, 6vw, 6rem);
+      color-scheme: light;
+      color: var(--ink);
+      background: var(--paper);
+    }
+    .book.ink { --paper: #15191c; --ink: #f2f1e8; --muted: #b5bdbf; color-scheme: dark; }
+    .book.sand { --paper: #f1e5d5; --ink: #422e23; --muted: #77523e; }
+    .book.sans { --face: system-ui, sans-serif; }
+    .book header, .book main {
+      width: min(100%, 94rem);
+      margin: 0 auto;
+      padding: 0 var(--gutter);
+      background: transparent;
+      border: 0;
+    }
+    .book header { padding-top: clamp(2rem, 6vw, 6rem); }
+    .book h1, .book h2 { font-family: var(--face); color: var(--ink); }
+    .book h1 { font-size: clamp(2.4rem, 6.5vw, 6.75rem); margin-bottom: 1rem; }
+    .book header p, .chapter span {
+      text-transform: uppercase;
+      font: 600 .68rem/1.3 system-ui, sans-serif;
+      letter-spacing: .2em;
+      color: var(--muted);
+    }
+    .book .album-cover, .book figure {
+      max-width: none;
+      width: 100%;
+      background: transparent;
+      border: none;
+      border-radius: 0;
+    }
+    .book .album-cover { margin-top: clamp(1.75rem, 5vw, 4.5rem); }
+    .book main { padding-bottom: var(--gutter); }
+    .book main > * { margin-top: clamp(3.25rem, 8vw, 8rem); }
+    .book .chapter {
+      display: flex;
+      align-items: center;
+      gap: clamp(.8rem, 2vw, 1.75rem);
+      overflow-wrap: anywhere;
+      font-size: clamp(1.8rem, 4vw, 3.8rem);
+      letter-spacing: -.035em;
+    }
+    .chapter::after {
+      content: "";
+      height: 1px;
+      flex: 1;
+      background: var(--muted);
+      opacity: .42;
+    }
+    .chapter + .spread { margin-top: clamp(1.4rem, 3vw, 3rem); }
+    .spread { display: grid; gap: clamp(1.2rem, 2.2vw, 2rem); }
+    .spread-2 { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+    .spread-3 { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+    .book .spread figure { display: grid; grid-template-rows: subgrid; grid-row: span 2; row-gap: .9rem; }
+    .book .spread .album-photo { align-self: center; }
+    .book img, .book video { min-height: 0; max-height: 86svh; background: transparent; }
+    .book figcaption { padding: 0; background: transparent; border: 0; }
+    .book figcaption h2 { font-size: clamp(1.2rem, 2.2vw, 1.8rem); letter-spacing: -.025em; }
+    .book figcaption p { color: var(--muted); max-width: 58ch; text-wrap: pretty; }
+    .book .playful figcaption p { margin-inline: auto; }
+    .book .album-photo:focus-visible { outline-color: var(--ink); outline-offset: -4px; }
+    @media (max-width: 42rem) {
+      .spread { grid-template-columns: 1fr; gap: 2.25rem; }
+      .book .spread figure { display: block; }
+      .book figcaption { margin-top: .85rem; }
+    }
+
     .album-photo { display: block; cursor: zoom-in; }
     .album-photo:focus-visible { outline: 3px solid #daccf9; outline-offset: -4px; }
     html:has(.photo-viewer[open]) { overflow: hidden; }
@@ -183,7 +255,7 @@
     }
   </style>
 </head>
-<body>
+<body class="$classes">
   <header>
     <h1>$title</h1>
     $summary

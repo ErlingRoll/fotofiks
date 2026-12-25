@@ -31,6 +31,11 @@ export function ProjectPicker({ selected, disabled, saving, onSavingChange, onSe
     return () => controller.abort()
   }, [attempt, onSelect])
 
+  useEffect(() => {
+    if (selected) setProjects(current => current && !current.some(p => p.id === selected.id)
+      ? [...current, selected].sort((a, b) => a.name.localeCompare(b.name)) : current)
+  }, [selected])
+
   function closeCreateForm() {
     setCreating(false)
     setName('')

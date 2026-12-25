@@ -8,6 +8,8 @@ from uuid import uuid4
 
 from starlette.exceptions import HTTPException
 
+from . import project_edits
+
 
 def attach(database: sqlite3.Connection, project: Path):
     # Attach to the project transaction so saving (or undoing) and learning succeed together.
@@ -41,7 +43,10 @@ def preferences(project: Path, update: dict | None = None) -> dict:
         history = db.execute("SELECT project, sample FROM taste.lessons ORDER BY rowid DESC LIMIT 12").fetchall()
         reference = next((sample for owner, sample in history
                           if owner == project.name and sample.startswith("Saved album")), None)
-        return {"notes": notes.get("notes", ""), "direction": notes.get(project.name, ""),
+        default = ""
+        if project.name not in notes and (project / "project.json").is_file():
+            default = project_edits.read_record(project / "project.json").get("brief", "")
+        return {"notes": notes.get("notes", ""), "direction": notes.get(project.name, default),
                 "learning": learning(db), "lessons": [sample for _, sample in history], "albumLook": reference}
 
 
@@ -54,6 +59,12 @@ def describe(changes: list[dict], proposed: dict | None = None) -> str:
             value = round(median(s[key] for s in settings))
             if proposed and value != proposed[key]:
                 parts.append(f"{key} {proposed[key]} → {value}")
+            elif value:
+                parts.append(f"{key} {value}")
+        for key in ("exposure", "highlights", "shadows", "temperature", "tint", "sharpen", "denoise"):
+            value = round(median(s.get(key, 0) for s in settings))
+            if proposed and value != proposed.get(key, 0):
+                parts.append(f"{key} {proposed.get(key, 0)} → {value}")
             elif value:
                 parts.append(f"{key} {value}")
         if not parts:

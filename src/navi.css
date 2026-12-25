@@ -125,3 +125,18 @@
   .navi-profile { padding-inline: 8px; gap: 5px; }
   .navi-comparison img { height: 114px; }
 }
+
+.shoot-start { background: var(--tinted); border: 1px solid #54456b; }
+.shoot-start b { display: none; }
+@container (max-width: 550px) {
+  .shoot-start b { display: inline; font-weight: inherit; }
+}
+.shoot-strip { display: flex; gap: 6px; margin-bottom: 10px; }
+.shoot-strip img { min-width: 0; width: calc((100% - 24px) / 5); aspect-ratio: 1.1; object-fit: cover; border-radius: 7px; }
+.shoot-limit { display: flex; justify-content: space-between; align-items: center; }
+.shoot-limit input { width: 84px; padding: 7px 12px; }
+.shoot-dialog progress { width: 100%; accent-color: var(--color-accent); }
+.shoot-dialog.shoot-ready { width: min(1120px, calc(100% - 24px)); height: 92dvh; }
+.shoot-ready iframe { min-height: 0; flex: 1; width: 100%; }
+.shoot-review { max-height: 20dvh; overflow: auto; overflow-wrap: anywhere; padding: 12px 20px; font-size: 13px; }
+.shoot-review strong { color: var(--color-accent); margin-right: 6px; }

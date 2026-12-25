@@ -23,7 +23,7 @@ from starlette.concurrency import run_in_threadpool
 from starlette.exceptions import HTTPException
 from starlette.responses import FileResponse
 
-from . import library_folders, navi_style, photo_overlay, project_edits, video_render
+from . import develop, library_folders, navi_style, photo_overlay, project_edits, video_render
 
 
 LOG = logging.getLogger(__name__)
@@ -354,7 +354,7 @@ def pin_source(project: Path, item: dict, temporary: Path, *, preview: bool = Tr
 
 def render_draft(project: Path, item: dict, settings: dict, overlay: dict | None) -> tuple[bytes, str]:
     with TemporaryDirectory(dir=project) as temporary:
-        source = pin_source(project, item, Path(temporary))
+        source = pin_source(project, item, Path(temporary), preview=not (settings.keys() & develop.RANGES.keys()))
         if item["kind"] == "video":
             return video_render.poster(source, settings), "image/jpeg"
         output = BytesIO()
@@ -373,7 +373,7 @@ def render_photo_layers(project: Path, item: dict, settings: dict, overlay: dict
     if item['kind'] != 'image':
         raise HTTPException(400, 'Layered preview is available for photos.')
     with TemporaryDirectory(dir=project) as temporary:
-        source = pin_source(project, item, Path(temporary))
+        source = pin_source(project, item, Path(temporary), preview=not (settings.keys() & develop.RANGES.keys()))
         with project_edits.render(source, settings, preview=True) as image:
             result = {'url': png_data_url(image), 'width': image.width, 'height': image.height, 'caption': None}
             if overlay and (placement := photo_overlay.layout(*image.size, overlay)):
@@ -508,7 +508,8 @@ def preview_response(
                     prune_previews(path, kind)
                     return MediaFileResponse(path, media_type=media_type, headers=headers)
             with TemporaryDirectory(dir=project) as temporary:
-                source = pin_source(project, item, Path(temporary))
+                source = pin_source(project, item, Path(temporary),
+                                    preview=not (state["adjustments"].keys() & develop.RANGES.keys()))
                 staged = Path(temporary) / path.name
                 write_preview(source, staged, state, thumbnail)
                 with transaction(project) as database:

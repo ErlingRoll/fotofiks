@@ -26,7 +26,7 @@ from starlette.responses import FileResponse, JSONResponse, Response
 from starlette.routing import Mount, Route
 from starlette.staticfiles import StaticFiles
 
-from . import navi, navi_plan, navi_style
+from . import navi, navi_plan, navi_style, shoot_jobs
 from . import album_export, library_folders, organization, photo_overlay, project_edits, project_media, sd_cards
 
 
@@ -669,6 +669,10 @@ async def reject_navi_edit(request: Request) -> JSONResponse:
     return JSONResponse({})
 
 
+async def shoot_album(request: Request) -> JSONResponse:
+    return await shoot_jobs.endpoint(request, LIBRARY)
+
+
 async def ask_navi(request: Request) -> JSONResponse:
     body = await project_edits.read_payload(request)
     plan = await navi.suggest(requested_project(request), body, request)
@@ -754,6 +758,7 @@ routes = [
     Route("/api/media/location", change_location, methods=["PATCH"]),
     Route("/api/media/labels", change_media_labels, methods=["PATCH"]),
     Route("/api/media/{item_id}/{variant}", get_media),
+    Route("/api/navi/album", shoot_album, methods=["GET", "POST", "DELETE"]),
     Route("/api/projects", list_projects),
     Route("/api/projects", create_project, methods=["POST"]),
     Route("/api/projects/{project_id}/preview", preview_project_edit, methods=["POST"]),

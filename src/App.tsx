@@ -16,6 +16,7 @@ import LibraryExplorer from './LibraryExplorer'
 import {
   countFolderFiles, deleteLibraryEntries, listFolders, moveFiles, type LibraryDeleteTarget, type LibraryFolder,
 } from './libraryFolders'
+import ShootAlbum from './ShootAlbum'
 import LibraryWorkspace from './LibraryWorkspace'
 import LibraryViewer from './LibraryViewer'
 import { libraryLabels, LibraryFilterControls, MediaOrganization } from './MediaOrganization'
@@ -847,6 +848,13 @@ export default function App() {
                 {visibleItems.length === folderItems.length ? folderItems.length : `${visibleItems.length} / ${folderItems.length}`}
               </span>}
               actions={<>
+                <ShootAlbum items={bulkMode ? checkedItems : visibleItems} selected={bulkMode} hidden={hiddenCount}
+                  disabled={working || loading || !!progress || creatingProject} onOpen={album => {
+                    chooseProject(album)
+                    setView('project')
+                    setBulkMode(false)
+                    clearSelection()
+                  }} />
                 {(folderItems.length > 0 || bulkMode) && (
                   <button type="button" className="library-action select-mode" aria-pressed={bulkMode} onClick={() => {
                     setBulkMode(!bulkMode)
