@@ -44,6 +44,38 @@ class ProjectMediaTest(unittest.TestCase):
             path.write_bytes(b"original video bytes")
         return {"id": name, "name": name, "extension": path.suffix, "kind": kind, "size": path.stat().st_size}, path
 
+    def test_nested_folders_preserve_album_and_edits(self):
+        project = self.project
+        self.assertEqual(project_media.list_folders(project), [])
+        root = project_media.create_folder(project, {"name": "Trip"})
+        child = project_media.create_folder(project, {"parentId": root["id"], "name": "Day one"})
+        self.assertCountEqual(project_media.list_folders(project), [root, child])
+        for body in ({"name": "trip"}, {"name": "../bad"}, {"name": "Lost", "parentId": "missing"}):
+            with self.assertRaises(HTTPException):
+                project_media.create_folder(project, body)
+        first, second = project_media.add_items(project, [self.source("a.png"), self.source("b.png")])["items"]
+        third = project_media.add_items(project, [self.source("c.png")], child["id"])["items"][-1]
+        self.assertEqual(third["folderId"], child["id"])
+        project_media.set_cover(project, first["id"])
+        project_media.update_item(project, first["id"], {"title": "Edited"})
+        project_media.update_item(project, first["id"], {"folderId": child["id"]})
+        for folder in (root, child):
+            with self.assertRaises(HTTPException):
+                project_media.delete_folder(project, folder["id"])
+        with self.assertRaises(HTTPException):
+            project_media.update_item(project, second["id"], {"folderId": "missing"})
+        project_media.reorder_items(project, [third["id"], second["id"], first["id"]])
+        items, cover = project_media.album_contents(project)
+        self.assertEqual(cover, first["id"])
+        self.assertEqual(items[-1]["title"], "Edited")
+        self.assertEqual([item["folderId"] for item in items], [child["id"], None, child["id"]])
+        for item in (first, third):
+            project_media.update_item(project, item["id"], {"folderId": None})
+        project_media.delete_folder(project, child["id"])
+        project_media.delete_folder(project, root["id"])
+        self.assertEqual(project_media.list_folders(project), [])
+        self.assertEqual(len(project_media.list_items(project)), 3)
+
     def test_project_keeps_its_own_media_and_metadata(self):
         self.assertEqual(project_media.list_items(self.project), [])
         photo = self.source("coffee.png")

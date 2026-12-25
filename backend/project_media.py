@@ -23,7 +23,7 @@ from starlette.concurrency import run_in_threadpool
 from starlette.exceptions import HTTPException
 from starlette.responses import FileResponse
 
-from . import photo_overlay, project_edits, video_render
+from . import library_folders, photo_overlay, project_edits, video_render
 
 
 LOG = logging.getLogger(__name__)
@@ -85,6 +85,7 @@ def display_item(item: dict) -> dict:
     revision = item_revision(item)
     return {
         **item,
+        "folderId": item.get("folderId"),
         "overlay": item.get("overlay"),
         "previewUrl": f"{base}/preview?v={revision}",
         "thumbnailUrl": f"{base}/thumbnail?v={revision}",
@@ -154,12 +155,47 @@ def original_path(project: Path, item: dict) -> Path:
     return project / "items" / item["id"] / f'original{item["extension"]}'
 
 
-def add_items(project: Path, sources: list[tuple[dict, Path]]) -> dict:
+def list_folders(project: Path) -> list[dict]:
+    with closing(connect(project)) as database:
+        if not library_folders.has_table(database, "folders"):
+            return []
+        return [{"id": key, "parentId": parent or None, "name": name}
+                for key, parent, name in database.execute("SELECT id, parent_id, name FROM folders ORDER BY name_key")]
+
+
+def require_folder(database: sqlite3.Connection, key: object) -> str | None:
+    if key is None:
+        return None
+    if not isinstance(key, str) or not library_folders.has_table(database, "folders") or not database.execute(
+        "SELECT 1 FROM folders WHERE id = ?", (key,)
+    ).fetchone():
+        raise HTTPException(404, "Project folder not found.")
+    return key
+
+
+def create_folder(project: Path, body: dict) -> dict:
+    with transaction(project) as database:
+        parent = require_folder(database, body.get("parentId"))
+        return library_folders.insert_folder(database, parent, body.get("name"))
+
+
+def delete_folder(project: Path, key: str) -> None:
+    with transaction(project) as database:
+        require_folder(database, key)
+        if database.execute("SELECT 1 FROM folders WHERE parent_id = ?", (key,)).fetchone() or any(
+            item.get("folderId") == key for item in load_items(database)
+        ):
+            raise HTTPException(409, "Only empty folders can be deleted.")
+        database.execute("DELETE FROM folders WHERE id = ?", (key,))
+
+
+def add_items(project: Path, sources: list[tuple[dict, Path]], folder_id: object = None) -> dict:
     root = project / "items"
     published = []
     try:
         root.mkdir(exist_ok=True)
         with transaction(project) as database, TemporaryDirectory(dir=root) as temporary:
+            require_folder(database, folder_id)
             present = {row[0] for row in database.execute("SELECT source_id FROM items")}
             position, = database.execute("SELECT COALESCE(MAX(position), -1) + 1 FROM items").fetchone()
             for source, original in sources:
@@ -168,6 +204,7 @@ def add_items(project: Path, sources: list[tuple[dict, Path]]) -> dict:
                 item = {
                     "id": uuid4().hex,
                     "projectId": project.name,
+                    "folderId": folder_id,
                     "sourceId": source["id"],
                     "name": source["name"],
                     "extension": source["extension"],
@@ -229,10 +266,12 @@ def update_item(project: Path, item_id: str, body: dict) -> dict:
         changes["style"] = style
     if "adjustments" in body:
         changes["adjustments"] = project_edits.read_adjustments(body)
-    if not changes and "overlay" not in body:
+    if not changes and "overlay" not in body and "folderId" not in body:
         raise HTTPException(400, "Choose something to update.")
     with transaction(project) as database:
         item = load_item(database, item_id)
+        if "folderId" in body:
+            changes["folderId"] = require_folder(database, body["folderId"])
         if "overlay" in body:
             changes["overlay"] = photo_overlay.read_overlay(body["overlay"], item["kind"])
         item.update(changes)

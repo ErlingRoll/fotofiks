@@ -56,6 +56,10 @@ Open [Fotofix](http://127.0.0.1:8000).
 
 ## Build a project album
 
+- In **Project media**, choose **New folder**. Open a folder and choose **New subfolder** to nest another one. Choose **All media** to create another top-level folder. Counts show the copies directly in each folder. You can delete an empty folder with its trash button.
+- **Add** copies new media into the open folder. Drag a copy onto a folder or use **Move to folder**. **Unfiled** holds copies outside folders. Each source has one copy per project. Moving it keeps its edits, cover status and album position.
+- **All media** shows the complete export order. In a folder, reordering swaps only that folder’s positions in the album. Preview and export always include the entire project.
+
 - Open a project and choose **Add** (+) next to **Project media**. Check the photos and videos you want or choose **Select all visible**, then use the add button below the list to copy the selection. To copy a single file from **Library**, open it and choose **Add copy to project**. When a photo has both JPEG and Sony RAW versions, choose the source version before copying.
 - Open a copy in **Project** and choose **Edit photo** or **Edit video**. Try a look such as **Polish**, **Golden hour**, or **Soft film**, then fine-tune brightness, contrast, saturation, and warmth. Photos also support crop, rotate, and flip. Video adjustments show a still-frame look preview in the editor and apply to the full clip on export. Animated images use their first frame.
 - Use **Text** to add a title and caption with Classic, Playful, or Artsy styling. **Undo** and **Redo** keep up to 100 changes while the editor is open. Use Ctrl+Z and Ctrl+Shift+Z (Command on Mac) or Ctrl+Y. Text fields keep their own editing shortcuts. For photos, **Before** shows the last saved version and **After** returns to the current draft.

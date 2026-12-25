@@ -27,6 +27,8 @@ import {
   type ImportResponse, type LabelChange, type LibraryItem, type MediaItem,
 } from './media'
 import { readActiveProject, saveActiveProject, type ImageEdit, type Project } from './projects'
+import { ProjectFolders, folderTree, type FolderView } from './ProjectFolders'
+import { createProjectFolder, deleteProjectFolder, listProjectFolders, updateProjectItem } from './projectMedia'
 import { addProjectItems, getAlbumCover, listProjectItems, orderProjectItems, removeProjectItem, setAlbumCover, type ProjectItem } from './projectMedia'
 import { importCardFile, listCardFiles, SdCardDisconnectedError, type SdCard } from './sdCards'
 import { readRawPreferences, saveRawPreferences } from './settings'
@@ -212,6 +214,10 @@ export default function App() {
   const [selectedId, setSelectedId] = useState<string | null>(null)
   const [view, setView] = useState<'library' | 'project'>(() => readActiveProject() ? 'project' : 'library')
   const [project, setProject] = useState<Project | null>(null)
+  const [projectFolders, setProjectFolders] = useState<LibraryFolder[]>([])
+  const [folderView, setFolderView] = useState<FolderView>('all')
+  const tree = useMemo(() => folderTree(projectFolders), [projectFolders])
+  const destination = folderView === 'all' ? null : folderView
   const [projectItems, setProjectItems] = useState<ProjectItem[] | null>(null)
   const [coverItemId, setCoverItemId] = useState<string | null>(null)
   const [projectError, setProjectError] = useState('')
@@ -268,8 +274,10 @@ export default function App() {
   const hiddenCount = checkedItems.length - visibleChecked.length
   const allVisibleChecked = visibleItems.length > 0 && visibleChecked.length === visibleItems.length
   const previewIndex = visibleItems.indexOf(selected)
-  const currentItem = projectItems?.find((item) => item.id === selectedProjectId) ?? projectItems?.[0]
-  const currentIndex = currentItem && projectItems ? projectItems.indexOf(currentItem) : -1
+  const visibleCopies = useMemo(() => folderView === 'all' ? projectItems
+    : projectItems?.filter(item => item.folderId === folderView), [projectItems, folderView])
+  const currentItem = visibleCopies?.find((item) => item.id === selectedProjectId) ?? visibleCopies?.[0]
+  const currentIndex = currentItem && visibleCopies ? visibleCopies.indexOf(currentItem) : -1
   const photoEditorOpen = editorItem?.kind === 'image'
   const projectPreviewName = selectedEdit?.name ?? (currentItem?.title || currentItem?.name)
   const projectId = project?.id
@@ -302,8 +310,10 @@ export default function App() {
   useEffect(() => {
     if (!projectId) return
     const controller = new AbortController()
-    Promise.all([listProjectItems(projectId, controller.signal), getAlbumCover(projectId, controller.signal)]).then(([loaded, cover]) => {
+    Promise.all([listProjectItems(projectId, controller.signal), getAlbumCover(projectId, controller.signal),
+      listProjectFolders(projectId, controller.signal)]).then(([loaded, cover, directories]) => {
       if (!controller.signal.aborted) {
+        setProjectFolders(directories)
         setProjectItems(loaded)
         setCoverItemId(cover)
       }
@@ -317,6 +327,8 @@ export default function App() {
     const nextId = next?.id ?? null
     if (activeProjectId.current !== nextId) {
       activeProjectId.current = nextId
+      setProjectFolders([])
+      setFolderView('all')
       setProjectItems(null)
       setFilters((current) => ({ ...current, membership: '' }))
       setCoverItemId(null)
@@ -449,11 +461,13 @@ export default function App() {
     if (!project || !projectItems || !selection.length) return
     const ids = selection.map((item) => displayedVersion(item, rawPreferences).id)
     void mutateProject(async () => {
-      const result = await addProjectItems(project.id, ids)
+      const result = await addProjectItems(project.id, ids, destination)
       const firstNewItem = result.items.find((item) => !projectItems.some(({ id }) => item.id === id))
       if (result.added) setProjectRevision((current) => current + 1)
       setProjectItems(result.items)
-      setSelectedProjectId((firstNewItem ?? result.items.find(({ sourceId }) => ids.includes(sourceId)))?.id ?? null)
+      const selected = firstNewItem ?? result.items.find(({ sourceId }) => ids.includes(sourceId))
+      if (selected && folderView !== 'all') setFolderView(selected.folderId)
+      setSelectedProjectId(selected?.id ?? null)
       setSelectedEdit(null)
       setBulkMode(false)
       clearSelection()
@@ -464,12 +478,49 @@ export default function App() {
     })
   }
 
+  function openProjectFolder(id: FolderView) {
+    setFolderView(id)
+    setSelectedProjectId(null)
+    setSelectedEdit(null)
+  }
+
+  function createDirectory(name: string) {
+    if (!project) return
+    void mutateProject(async () => {
+      const folder = await createProjectFolder(project.id, name, destination)
+      setProjectFolders(current => [...current, folder])
+      openProjectFolder(folder.id)
+    })
+  }
+
+  function deleteDirectory(folder: LibraryFolder) {
+    if (!project || !window.confirm(`Delete empty folder “${folder.name}”?`)) return
+    void mutateProject(async () => {
+      await deleteProjectFolder(project.id, folder.id)
+      setProjectFolders(current => current.filter(entry => entry.id !== folder.id))
+      openProjectFolder(folder.parentId ?? 'all')
+    })
+  }
+
+  function fileItem(id: string, folderId: string | null) {
+    const item = visibleCopies?.find(entry => entry.id === id)
+    if (!project || !item || item.folderId === folderId || editorItem) return
+    void mutateProject(async () => {
+      const updated = await updateProjectItem(project.id, id, { folderId })
+      setProjectItems(current => current?.map(entry => entry.id === id ? updated : entry) ?? null)
+      projectNotice(`Moved to ${tree.find(folder => folder.id === folderId)?.path ?? 'Unfiled'}.`)
+    })
+  }
+
   function moveItem(from: number, to: number) {
-    if (!project || !projectItems || editorItem || !projectItems[from]) return
-    if (from === to || !projectItems[to]) return
-    const ids = projectItems.map(({ id }) => id)
-    const [moving] = ids.splice(from, 1)
-    ids.splice(to, 0, moving)
+    if (!project || !projectItems || editorItem || !visibleCopies?.[from]) return
+    if (from === to || !visibleCopies[to]) return
+    const ordered = visibleCopies.map(({ id }) => id)
+    const [moving] = ordered.splice(from, 1)
+    ordered.splice(to, 0, moving)
+    // Keep every other folder's slots in the exported album unchanged.
+    let index = 0
+    const ids = projectItems.map(item => folderView === 'all' || item.folderId === folderView ? ordered[index++] : item.id)
     void mutateProject(async () => {
       setSelectedProjectId(moving)
       setSelectedEdit(null)
@@ -485,7 +536,8 @@ export default function App() {
       const remaining = await removeProjectItem(project.id, currentItem.id)
       setProjectItems(remaining)
       setCoverItemId((current) => current && remaining.some(({ id }) => id === current) ? current : null)
-      setSelectedProjectId((remaining[currentIndex] ?? remaining.at(-1))?.id ?? null)
+      const visible = remaining.filter(item => folderView === 'all' || item.folderId === folderView)
+      setSelectedProjectId((visible[currentIndex] ?? visible.at(-1))?.id ?? null)
       setProjectRevision((current) => current + 1)
       projectNotice('Copy removed from the project.')
     })
@@ -903,6 +955,9 @@ export default function App() {
             <Plus size={15} aria-hidden="true" /> <span className="project-add-label">Add</span>
           </button>
         </div>
+        {projectItems && <ProjectFolders tree={tree} items={projectItems} view={folderView}
+          disabled={working || creatingProject || Boolean(editorItem)} onOpen={openProjectFolder}
+          onCreate={createDirectory} onDelete={deleteDirectory} onMove={fileItem} />}
         <div className="library-list">
           {projectError ? (
             <div className="sidebar-message" role="alert">
@@ -914,8 +969,8 @@ export default function App() {
             </div>
           ) : project && !projectItems ? (
             <p className="sidebar-message" role="status">Loading project…</p>
-          ) : projectItems?.length ? (
-            <ProjectRows items={projectItems} selectedId={selectedEdit ? undefined : currentItem?.id}
+          ) : visibleCopies?.length ? (
+            <ProjectRows items={visibleCopies} selectedId={selectedEdit ? undefined : currentItem?.id}
               coverId={coverItemId} visible={view === 'project'} disabled={photoEditorOpen && working}
               canMove={!working && !creatingProject && !editorItem} onMove={moveItem}
               onSelect={(id) => {
@@ -923,7 +978,7 @@ export default function App() {
                 setSelectedProjectId(id)
                 setSelectedEdit(null)
               }} />
-          ) : <p className="sidebar-message">Copies added to a project appear here.</p>}
+          ) : <p className="sidebar-message">{folderView === 'all' ? 'Copies added to a project appear here.' : 'No media in this folder.'}</p>}
         </div>
       </aside>
 
@@ -939,7 +994,7 @@ export default function App() {
             : currentItem ? <MediaPreview key={currentItem.previewUrl} item={currentItem} />
             : projectError ? <StudioEmpty title="Project media unavailable" />
             : project && !projectItems ? <p className="text-sm text-muted" role="status">Loading project…</p>
-            : project ? <StudioEmpty title="Make this album yours" description="Add photos or videos from the library to start editing." icon={PanelsTopLeft}>
+            : project ? <StudioEmpty title={folderView === 'all' ? 'Make this album yours' : 'No media in this folder'} description="Add photos or videos from the library to start editing." icon={PanelsTopLeft}>
               <button className="button button-primary" type="button" onClick={chooseProjectMedia}>
                 <Plus size={16} aria-hidden="true" /> Choose media
               </button>
@@ -986,15 +1041,22 @@ export default function App() {
                 {currentItem.caption && <p>{currentItem.caption}</p>}
               </div>
             )}
+            {!!tree.length && <label className="grid gap-1 min-w-0 text-xs text-muted">Move to folder
+              <select className="field w-full min-w-0" value={currentItem.folderId ?? ''} disabled={working || creatingProject}
+                onChange={event => fileItem(currentItem.id, event.target.value || null)}>
+                <option value="">Unfiled</option>
+                {tree.map(folder => <option key={folder.id} value={folder.id}>{folder.path}</option>)}
+              </select>
+            </label>}
             <div className="album-order" aria-label="Album order">
               <AlbumPosition key={currentItem.id + ':' + currentIndex} position={currentIndex + 1}
-                count={projectItems?.length ?? 0} disabled={working || creatingProject}
+                count={visibleCopies?.length ?? 0} disabled={working || creatingProject}
                 onMove={(index) => moveItem(currentIndex, index)} />
               <button className="icon-button" type="button" title="Move earlier" aria-label="Move earlier"
                 disabled={working || creatingProject || currentIndex === 0}
                 onClick={() => moveItem(currentIndex, currentIndex - 1)}><ArrowUp size={16} /></button>
               <button className="icon-button" type="button" title="Move later" aria-label="Move later"
-                disabled={working || creatingProject || currentIndex >= (projectItems?.length ?? 0) - 1}
+                disabled={working || creatingProject || currentIndex >= (visibleCopies?.length ?? 0) - 1}
                 onClick={() => moveItem(currentIndex, currentIndex + 1)}><ArrowDown size={16} /></button>
             </div>
             <div className="project-item-links">

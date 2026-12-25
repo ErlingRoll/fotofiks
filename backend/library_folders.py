@@ -59,6 +59,12 @@ def require_folder(library: Path, folder_id: object, *, database: sqlite3.Connec
 
 
 def create_folder(library: Path, parent: object, name: object) -> dict:
+    with write_transaction(library) as database:
+        parent = require_folder(library, parent, database=database)
+        return insert_folder(database, parent, name)
+
+
+def insert_folder(database: sqlite3.Connection, parent: str | None, name: object) -> dict:
     name = normalize("NFC", name.strip()) if isinstance(name, str) else ""
     if (
         not 1 <= len(name) <= 80 or name.endswith(".")
@@ -67,23 +73,21 @@ def create_folder(library: Path, parent: object, name: object) -> dict:
         raise HTTPException(400, "Enter a folder name of up to 80 characters without path symbols or a trailing period.")
 
     folder_id = uuid4().hex
-    with write_transaction(library) as database:
-        parent = require_folder(library, parent, database=database)
-        database.execute("""
-            CREATE TABLE IF NOT EXISTS folders (
-                id TEXT PRIMARY KEY,
-                parent_id TEXT NOT NULL,
-                name TEXT NOT NULL,
-                name_key TEXT NOT NULL,
-                UNIQUE (parent_id, name_key)
-            )
-        """)
-        result = database.execute(
-            "INSERT INTO folders VALUES (?, ?, ?, ?) ON CONFLICT (parent_id, name_key) DO NOTHING",
-            (folder_id, parent or "", name, name.casefold()),
+    database.execute("""
+        CREATE TABLE IF NOT EXISTS folders (
+            id TEXT PRIMARY KEY,
+            parent_id TEXT NOT NULL,
+            name TEXT NOT NULL,
+            name_key TEXT NOT NULL,
+            UNIQUE (parent_id, name_key)
         )
-        if not result.rowcount:
-            raise HTTPException(409, "A folder with this name already exists here.")
+    """)
+    result = database.execute(
+        "INSERT INTO folders VALUES (?, ?, ?, ?) ON CONFLICT (parent_id, name_key) DO NOTHING",
+        (folder_id, parent or "", name, name.casefold()),
+    )
+    if not result.rowcount:
+        raise HTTPException(409, "A folder with this name already exists here.")
     return {"id": folder_id, "parentId": parent, "name": name}
 
 

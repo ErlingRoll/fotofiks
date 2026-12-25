@@ -2,6 +2,7 @@ import { useLayoutEffect, useRef, useState, type DragEvent } from 'react'
 import { LuClapperboard, LuGripVertical, LuImage } from 'react-icons/lu'
 import { formatType } from './media'
 import type { ProjectItem } from './projectMedia'
+import { dragType } from './ProjectFolders'
 import './projectOrder.css'
 
 function insertionPoint(event: DragEvent<HTMLButtonElement>, index: number) {
@@ -22,7 +23,7 @@ export function ProjectRows({ items, selectedId, coverId, visible, disabled, can
   const selected = useRef<HTMLButtonElement>(null)
   const [from, setFrom] = useState<number | null>(null)
   const [insert, setInsert] = useState<number | null>(null)
-  const draggable = canMove && items.length > 1
+  const draggable = canMove
   const selectedIndex = items.findIndex(({ id }) => id === selectedId)
 
   useLayoutEffect(() => {
@@ -61,7 +62,7 @@ export function ProjectRows({ items, selectedId, coverId, visible, disabled, can
         onDragStart={(event) => {
           if (!draggable) return
           event.dataTransfer.effectAllowed = 'move'
-          event.dataTransfer.setData('application/x-fotofix-project-item', item.id)
+          event.dataTransfer.setData(dragType, item.id)
           setFrom(index)
         }}
         onDragOver={(event) => {
@@ -79,7 +80,7 @@ export function ProjectRows({ items, selectedId, coverId, visible, disabled, can
           event.preventDefault()
           const slot = insertionPoint(event, index)
           endDrag()
-          if (event.dataTransfer.getData('application/x-fotofix-project-item') !== items[from]?.id) return
+          if (event.dataTransfer.getData(dragType) !== items[from]?.id) return
           onMove(from, slot > from ? slot - 1 : slot)
         }}>
         <span className="project-rank" title={draggable ? 'Drag to reorder' : undefined}>
