@@ -30,7 +30,7 @@ from . import album_export, library_folders, organization, photo_overlay, projec
 
 
 ROOT = Path(__file__).resolve().parents[1]
-LIBRARY = Path(os.environ.get("FOTOFIX_MEDIA_DIR", ROOT / ".media")).resolve()
+LIBRARY = Path(os.environ.get("FOTOFIX_MEDIA_DIR") or "~/.local/share/fotofiks/media").expanduser().resolve()
 DIST = ROOT / "dist"
 LOG = logging.getLogger(__name__)
 RAW_PREVIEW = "raw-preview.jpg"
