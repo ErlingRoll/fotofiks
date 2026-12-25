@@ -14,8 +14,9 @@
 
 ## Isolate development servers
 
-- Use your own worktree and free loopback ports for builds and browser testing. Check the ports first. If a port is occupied, choose another port for your task and point your test frontend at that backend.
-- Record the process or command session you start. Verify ownership before stopping or restarting a server. Limit cleanup to processes started by your task, unless the user explicitly asks you to manage another server.
+- Reserve the default ports for the user, even when idle. These are 5173 (Vite), 8001 (development API) and 8000 (production). Plain `npm run dev` uses the defaults. For agent testing, use your own worktree, check for free non-default loopback ports and point your test frontend at your test backend.
+- Record each server’s port and process ID or command session. Verify ownership before stopping or restarting any process. Leave the user’s and other agents’ servers alone unless the user explicitly asks you to manage them.
+- Stop every development or test server you started as soon as you finish using it, including frontend, backend, reloaders and child processes. Do this before handoff, even if the task fails, is blocked or is cancelled. Verify that none of your processes still listens on the test or default ports. Report any cleanup failure and the affected ports.
 
 ## Inspect UI changes before any push
 
