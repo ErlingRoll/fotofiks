@@ -4,13 +4,13 @@ Fotofix is a local photo and video studio for building and exporting albums from
 
 ## Run locally
 
-Requires Node.js 22.12+ and Python 3.11+. Run setup from the project folder in PowerShell. If you already use Fotofix, rerun the dependency install when updating to 1.0.0.
+Requires Node.js 22.12+ with npm and Python 3.11+ with venv and pip. From the project folder, run this on Linux, macOS or Windows.
 
-```powershell
-npm ci
-python -m venv .venv
-.\.venv\Scripts\python.exe -m pip install -r requirements.txt
+```sh
+npm install
 ```
+
+Both `npm install` and `npm ci` create or reuse `.venv` and install the Python packages in `requirements.txt`. If you disable npm install scripts, run `node scripts/setup-python.mjs` from the project folder afterward.
 
 ### Development
 
