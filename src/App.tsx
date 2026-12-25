@@ -30,6 +30,7 @@ import {
 } from './media'
 import { readActiveProject, saveActiveProject, type ImageEdit, type Project } from './projects'
 import Navi from './Navi'
+import NaviSelection from './NaviSelection'
 import { ProjectFolders, folderTree, type FolderView } from './ProjectFolders'
 import { createProjectFolder, deleteProjectFolder, listProjectFolders, updateProjectItem } from './projectMedia'
 import { addProjectItems, getAlbumCover, listProjectItems, orderProjectItems, removeProjectItem, setAlbumCover, type ProjectItem } from './projectMedia'
@@ -697,6 +698,24 @@ export default function App() {
     importDroppedFiles(Array.from(event.dataTransfer.files))
   }
 
+  const selectWithNavi = view === 'project' && project && projectItems && (
+    <NaviSelection key={project.id} project={project} items={projectItems} coverItemId={coverItemId}
+      all={items} visible={visibleItems} checked={checkedItems} folder={tree.find(entry => entry.id === destination)}
+      disabled={working || creatingProject || !!editorItem || !!progress} loading={loading} failed={failedToLoad}
+      onApplied={(result, message) => {
+        const previous = new Set(projectItems.map(item => item.id))
+        const added = result.items.find(item => !previous.has(item.id))
+        setProjectItems(result.items)
+        setCoverItemId(result.coverItemId)
+        setSelectedEdit(null)
+        if (added) {
+          setSelectedProjectId(added.id)
+          if (folderView !== 'all' && folderView !== added.folderId) setFolderView('all')
+        }
+        setProjectRevision(current => current + 1)
+        projectNotice(message)
+      }} />
+  )
   const addToProjectButton = (
     <button className="button button-primary" type="button"
       disabled={working || creatingProject || !project || !projectItems || !editItems.length} onClick={() => addSelection(editItems)}>
@@ -972,6 +991,7 @@ export default function App() {
             <Plus size={15} aria-hidden="true" /> <span className="project-add-label">Add</span>
           </button>
         </div>
+        {(!!projectItems?.length || !!selectedEdit) && selectWithNavi}
         {projectItems && <ProjectFolders tree={tree} items={projectItems} view={folderView}
           disabled={working || creatingProject || Boolean(editorItem)} onOpen={openProjectFolder}
           onCreate={createDirectory} onDelete={deleteDirectory} onMove={fileItem} />}
@@ -1028,9 +1048,12 @@ export default function App() {
             : projectError ? <StudioEmpty title="Project media unavailable" />
             : project && !projectItems ? <p className="text-sm text-muted" role="status">Loading project…</p>
             : project ? <StudioEmpty title={folderView === 'all' ? 'Make this album yours' : 'No media in this folder'} description="Add photos or videos from the library to start editing." icon={PanelsTopLeft}>
-              <button className="button button-primary" type="button" onClick={chooseProjectMedia}>
-                <Plus size={16} aria-hidden="true" /> Choose media
-              </button>
+              <div className="empty-selection">
+                <button className="button button-primary" type="button" onClick={chooseProjectMedia}>
+                  <Plus size={16} aria-hidden="true" /> Choose media
+                </button>
+                {!projectItems?.length && selectWithNavi}
+              </div>
             </StudioEmpty> : <StudioEmpty title="Start a project" icon={PanelsTopLeft}
               description="Create or select a project to edit copies and build an album." />)}
           {view === 'project' && dropOverlay}

@@ -289,6 +289,7 @@ function NaviDialog({ target, close }: { target: Target; close: () => void }) {
                 : style ? 'Paused' : 'Loading…'}</span>
             </button>
             {notice && <p role="status" className="navi-hint">{notice}</p>}
+            {!single && <p className="navi-hint">Plans keep all items. Use Select with Navi under Project media to add or remove photos.</p>}
             <label>What would you like to create?
               <textarea ref={field} className="field" rows={4} maxLength={2000} disabled={!!busy}
                 value={prompt} onChange={event => setPrompt(event.target.value)}

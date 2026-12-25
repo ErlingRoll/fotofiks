@@ -1,5 +1,4 @@
 """Translate numbered Navi suggestions into changes to existing project copies."""
-import hashlib
 import json
 import re
 from pathlib import Path
@@ -7,6 +6,7 @@ from pathlib import Path
 from starlette.exceptions import HTTPException
 
 from . import develop, navi_style, photo_overlay, project_media
+from .project_media import revision
 
 
 SKILL = (Path(__file__).parent / "skills/photography/SKILL.md").read_text(encoding="utf-8").split("---", 2)[2].strip()
@@ -14,11 +14,6 @@ FIELDS = {"title", "caption", "style", "adjustments", "overlay"}
 COLOR = {"brightness", "contrast", "saturation", "warmth"}
 FRAMING = {"crop", "rotation", "flip"}
 STALE = "This project changed. Reload it and ask Navi again."
-
-
-def revision(items: list[dict], cover: str | None) -> str:
-    data = json.dumps([items, cover], sort_keys=True).encode()
-    return hashlib.sha256(data).hexdigest()
 
 
 def validate_edit(item: dict, patch: dict) -> dict:

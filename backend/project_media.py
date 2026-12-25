@@ -193,12 +193,27 @@ def delete_folder(project: Path, key: str) -> None:
         database.execute("DELETE FROM folders WHERE id = ?", (key,))
 
 
-def add_items(project: Path, sources: list[tuple[dict, Path]], folder_id: object = None) -> dict:
+def revision(items: list[dict], cover: str | None) -> str:
+    data = json.dumps([items, cover], sort_keys=True).encode()
+    return hashlib.sha256(data).hexdigest()
+
+
+def check_revision(database, expected):
+    items = [display_item(item) for item in load_items(database)]
+    if revision(items, current_cover(database)) != expected:
+        raise HTTPException(409, "The project changed. Reload and ask Navi to select again.")
+    return items
+
+
+def add_items(project: Path, sources: list[tuple[dict, Path]], folder_id: object = None,
+              *, expected_revision: str | None = None) -> dict:
     root = project / "items"
     published = []
     try:
         root.mkdir(exist_ok=True)
         with transaction(project) as database, TemporaryDirectory(dir=root) as temporary:
+            if expected_revision is not None:
+                check_revision(database, expected_revision)
             require_folder(database, folder_id)
             present = {row[0] for row in database.execute("SELECT source_id FROM items")}
             position, = database.execute("SELECT COALESCE(MAX(position), -1) + 1 FROM items").fetchone()

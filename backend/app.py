@@ -25,7 +25,7 @@ from starlette.routing import Mount, Route
 from starlette.staticfiles import StaticFiles
 
 from .capture import capture_key
-from . import navi, navi_plan, navi_style, shoot_jobs
+from . import navi, navi_plan, navi_selection, navi_style, shoot_jobs
 from . import album_export, library_folders, organization, photo_overlay, project_edits, project_media, sd_cards
 
 
@@ -638,6 +638,10 @@ async def shoot_album(request: Request) -> JSONResponse:
     return await shoot_jobs.endpoint(request, LIBRARY)
 
 
+async def select_photos(request: Request) -> JSONResponse:
+    return await navi_selection.endpoint(request, requested_project(request), LIBRARY)
+
+
 async def ask_navi(request: Request) -> JSONResponse:
     body = await project_edits.read_payload(request)
     plan = await navi.suggest(requested_project(request), body, request)
@@ -740,6 +744,7 @@ routes = [
     Route("/api/projects/{project_id}/items/{item_id}", delete_project_item, methods=["DELETE"]),
     Route("/api/projects/{project_id}/items/{item_id}/preview", preview_project_item_draft, methods=["POST"]),
     Route("/api/projects/{project_id}/navi", ask_navi, methods=["POST"]),
+    Route("/api/projects/{project_id}/navi/selection", select_photos, methods=["GET", "POST", "PATCH", "DELETE", "PUT"]),
     Route("/api/projects/{project_id}/navi/style", navi_preferences, methods=["GET", "PUT"]),
     Route("/api/projects/{project_id}/navi/reject", reject_navi_edit, methods=["POST"]),
     Route("/api/projects/{project_id}/navi/apply", apply_navi_plan, methods=["POST"]),

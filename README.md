@@ -79,6 +79,16 @@ Connect to Tailscale with the account that owns Navi. Set `FOTOFIX_NAVI_URL` to 
 - **Ask Navi** sends your request and editing context to Navi’s saved chat. This includes filenames, current text and settings, plus album order and cover for project plans. Larger albums use shortened context to fit Navi’s 16,000-character message limit. If the list still cannot fit, use a smaller project.
 - **Previews are on by default.** Fotofix includes a reduced photo, a video still or a numbered sheet of up to 100 project items. It strips metadata and keeps originals local. Uncheck the preview box for a text-only request. Projects above 100 items use text only. Closing the dialog stops waiting, but a submitted request may still finish in saved chat.
 
+#### Select and remove photos with Navi
+
+Open **Project** and choose **Select with Navi** beside **Choose media** in an empty project or under **Project media** once it has copies.
+
+- **Add photos** searches the entire Library, the current filtered Library view, or the items checked in Library (including hidden selections). Check the scope and photo count before starting. Navi skips videos and captures already in this project. She can compare both versions of a RAW/JPEG pair and pick one. The default limit is 40 photos. Clear it to allow all matches.
+- **Remove photos** considers saved photos across all project folders. Try “Remove weaker takes of the same scene, but keep unique moments even if they’re a little soft.” Navi must identify each proposed removal explicitly. The album cover and videos are protected.
+- **Ask Navi to select** sends numbered photo previews in batches, visual measurements, the brief and style preferences to Navi’s saved chat. Your originals stay local. Navi reviews her choices again and explains each pick. Large selections can take many turns. You can close the dialog and return to **Review selection** in this project while the API keeps running. Cancellation stops further requests. Messages already sent can remain in chat.
+- Inspect the previews, uncheck any exceptions and choose **Add** or **Remove** with the displayed count. Additions go to the project folder shown at review. **Start over** discards the proposal. If your project changes during selection, reload and ask again.
+- **Restore last removal** in the selection dialog brings back the last available batch with saved edits. Removed copies stay on disk in the project and never delete Library originals. Re-added sources are skipped during restore. If a folder was deleted, its photos return to Unfiled.
+
 #### Make a book from an open project
 
 Choose **Make album with Navi** beside **Plan with Navi** in the Project header. Navi considers the saved photos across all project folders, even when you are browsing one folder. She skips videos. Only versions in the project are used, so library files can be offline. Matching RAW and JPEG copies in the same folder count as one capture.

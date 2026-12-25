@@ -55,6 +55,20 @@ class Job:
 
 # Fotofiks runs one API process. Keep only the current status, never the working images.
 active: Job | None = None
+selecting: Job | None = None
+
+
+def library_photo(library, key):
+    if not isinstance(key, str) or not re.fullmatch("[0-9a-f]{64}", key):
+        raise HTTPException(400, "Choose photos from this library.")
+    folder = library / key
+    try:
+        item = project_edits.read_record(folder / "item.json")
+    except FileNotFoundError as error:
+        raise HTTPException(409, "A selected photo has left the library.") from error
+    if item["kind"] != "image" or item["id"] != key:
+        raise HTTPException(400, "Choose photos from this library.")
+    return item, folder / ("original" + item["extension"])
 
 
 def sources(library, groups, cache):
@@ -65,16 +79,10 @@ def sources(library, groups, cache):
             raise HTTPException(400, "Select photos or RAW and JPEG pairs.")
         versions = []
         for key in ids:
-            if not isinstance(key, str) or not re.fullmatch("[0-9a-f]{64}", key) or key in seen:
+            if not isinstance(key, str) or key in seen:
                 raise HTTPException(400, "Choose each file once.")
             seen.add(key)
-            folder = library / key
-            if not (folder / "item.json").is_file():
-                raise HTTPException(409, "A selected photo has left the library.")
-            item = project_edits.read_record(folder / "item.json")
-            if item["kind"] != "image" or item["id"] != key:
-                raise HTTPException(400, "Choose photos from this library.")
-            path = folder / ("original" + item["extension"])
+            item, path = library_photo(library, key)
             versions.append(shoot.Frame(len(seen), i, item, path, cache))
         if len(versions) == 2 and (versions[0].path.suffix not in (".jpg", ".jpeg") or versions[1].path.suffix != ".arw"):
             raise HTTPException(400, "Invalid RAW and JPEG pair.")
@@ -188,6 +196,8 @@ async def endpoint(request, library):
         if active.state == "running":
             active.cancelled = True
         return JSONResponse(active.report(), headers=NO_CACHE)
+    if selecting and selecting.state == "running":
+        raise HTTPException(409, "Navi is already selecting photos. Finish that selection first.")
     if active and active.state == "running":
         raise HTTPException(409, "Navi is already making an album.")
     project_id = body.get("projectId")

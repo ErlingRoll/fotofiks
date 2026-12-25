@@ -156,3 +156,33 @@
 .shoot-ready iframe { min-height: 0; flex: 1; width: 100%; }
 .shoot-review { max-height: 20dvh; overflow: auto; overflow-wrap: anywhere; padding: 12px 20px; font-size: 13px; }
 .shoot-review strong { color: var(--color-accent); margin-right: 6px; }
+
+.select-navi {
+  color: var(--color-accent);
+  background: var(--tinted);
+  border-color: #514364;
+}
+.select-navi:hover:enabled { background: #403357; }
+.project-sidebar .select-navi { margin: 9px 8px 0; white-space: normal; padding-inline: 6px; }
+@container (max-width: 195px) {
+  .project-sidebar .select-navi { font-size: 12px; gap: 4px; }
+}
+@container (max-width: 158px) {
+  .project-sidebar .select-navi svg { display: none; }
+}
+.empty-selection { display: flex; justify-content: center; gap: 8px; flex-wrap: wrap; }
+.selection-dialog .navi-icon { flex: none; }
+.selection-modes { display: flex; gap: 3px; background: #101018; padding: 4px; border-radius: 10px; }
+.selection-modes button { flex: 1; padding: 8px 4px; font-weight: 600; border-radius: 7px; }
+.selection-modes button[aria-pressed=true] { color: var(--color-accent); background: #35294e; }
+.selection-dialog .selection-remove { color: #271419; background: #ffb7bd; }
+.selection-dialog .selection-row { align-items: center; }
+.selection-row label { display: flex; gap: 10px; align-items: center; flex: 1; cursor: pointer; }
+.selection-row input { accent-color: var(--color-accent); flex: none; width: 17px; height: 17px; order: 1; }
+.selection-row span { flex: 1; font-size: 13px; }
+.selection-row small { display: block; font-size: 13px; color: #d8d2e3; font-weight: 400; margin-top: 4px; }
+.selection-row button { flex: none; width: 26%; cursor: zoom-in; }
+.selection-row img { width: 100%; max-height: 130px; object-fit: contain; border-radius: 5px; }
+.selection-row:has([aria-expanded=true]) { flex-direction: column; align-items: stretch; }
+.selection-row button[aria-expanded=true] { width: 100%; cursor: zoom-out; }
+.selection-row button[aria-expanded=true] img { max-height: 48dvh; }
