@@ -130,6 +130,36 @@ class ShootTest(unittest.TestCase):
         self.assertIsNone(result[1]["folderId"])
         self.assertFalse(list((self.projects / ".staging").iterdir()))
 
+    def test_library_album_resumes_saved_turns_then_publishes_once(self):
+        thread = "navi-9c558801-3de8-4d44-bd54-02168c18da76"
+
+        async def request(method="GET", **payload):
+            req = AsyncMock(method=method, headers={"content-type": "application/json"}, query_params={})
+            req.json.return_value = payload
+            result = await shoot_jobs.endpoint(req, self.library)
+            if method == "POST":
+                await shoot_jobs.active.task
+            return json.loads(result.body)
+
+        with (patch.object(shoot_jobs, "active", None), patch.object(navi, "exchange") as exchange,
+              patch.object(navi, "configured_host", return_value="test")):
+            exchange.side_effect = [{"thread": thread}, {"saved": True, "reply": '{"keep":[1,2]}'},
+                                    HTTPException(503, "offline")]
+            job = asyncio.run(request("POST", groups=self.groups, brief="Summer", maximum=2))
+            self.assertEqual(exchange.call_args_list[0].args[2]["project_id"], job["id"])
+            self.assertEqual(asyncio.run(request())["saved"], 1)
+            shoot_jobs.active = None
+            exchange.side_effect = [{"thread": thread}, {"state": "done", "reply": json.dumps(design([2, 1]))},
+                                    *({"saved": True, "reply": json.dumps(r)} for r in ({"edits": {}}, APPROVE, APPROVE))]
+            asyncio.run(request("POST", resume=job["id"]))
+            final = asyncio.run(request())
+            self.assertEqual(final["state"], "ready", final["error"])
+            self.assertEqual(final["project"]["id"], job["id"])
+            self.assertEqual(final["saved"], 5)
+            with self.assertRaises(HTTPException):
+                asyncio.run(request("POST", resume=job["id"]))
+            self.assertEqual(len(list(self.projects.glob("*/project.json"))), 1)
+
     def test_project_snapshot_uses_saved_render_and_survives_source_removal(self):
         project = self.project_with_copies()
         first = project_media.list_items(project)[0]

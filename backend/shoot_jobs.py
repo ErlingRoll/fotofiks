@@ -14,6 +14,7 @@ from starlette.responses import JSONResponse
 
 from . import navi, navi_style, project_edits, project_media, shoot
 from .capture import capture_key
+from .navi_progress import Journal
 
 LOG = logging.getLogger(__name__)
 NO_CACHE = {"Cache-Control": "no-store"}
@@ -32,18 +33,29 @@ class Job:
     sourceProjectId: str | None = None
     cancelled: bool = False
     task: asyncio.Task | None = None
+    saved: int = 0
+    brief: str = ""
+    maximum: int | None = None
+    _journal: Journal | None = None
+
+    def save(self):
+        if self._journal:
+            self._journal.save(self)
+
+    def resume(self):
+        if self.state not in ("paused", "cancelled", "failed"):
+            raise HTTPException(409, "This job cannot be resumed.")
+        self.state, self.error, self.cancelled = "running", "", False
+        self.skipped = self.completed = 0
+        self.stage = "Restoring progress"
+        self.save()
 
     def report(self):
-        return {key: value for key, value in vars(self).items() if key != "task"}
+        return {key: value for key, value in vars(self).items() if key != "task" and not key.startswith("_")}
 
     def check(self):
         if self.cancelled:
             raise HTTPException(499, "Album cancelled.")
-
-    async def wait(self):
-        for _ in range(10):
-            self.check()
-            await asyncio.sleep(.5)
 
     async def is_disconnected(self):
         return self.cancelled
@@ -170,7 +182,8 @@ async def run(job, library, host, groups, brief, maximum):
                 brief = brief or prefs["direction"]
             if prefs["learning"]:
                 style["choices"] = prefs["lessons"][:6]
-            director = shoot.Director(job, host, brief, min(maximum, len(captures)), style)
+            chat = navi.ProjectChat(host, project, job._journal)
+            director = shoot.Director(job, chat, brief, min(maximum, len(captures)), style)
             result = await director.direct(captures)
             job.progress("Saving reviewed project", 0, 1)
             record, directory = await local(stage, job, cache, result, brief, len(captures))
@@ -184,23 +197,59 @@ async def run(job, library, host, groups, brief, maximum):
         LOG.exception("Could not prepare shoot album")
         job.state, job.error = "failed", "Could not finish the album. Check the selected files and disk space."
 
+    finally:
+        job.save()
+
+
+def album_journal(library, project_id):
+    projects = library / ".projects"
+    root = project_edits.project_directory(projects, project_id) if project_id else projects
+    return root / ".navi-album.sqlite3"
+
+
+def current_album(library, project_id):
+    if active and active.state == "running":
+        return active
+    job = Journal.load(album_journal(library, project_id), Job)
+    if job and job.state == "paused":
+        # A restart can occur just after the final atomic rename.
+        record = library / ".projects" / job.id / "project.json"
+        if record.is_file():
+            job.project, job.state = project_edits.read_record(record), "ready"
+            job.save()
+    return job
+
 
 async def endpoint(request, library):
     global active
     if request.method == "GET":
-        return JSONResponse(active.report() if active else None, headers=NO_CACHE)
+        job = current_album(library, request.query_params.get("projectId"))
+        return JSONResponse(job.report() if job else None, headers=NO_CACHE)
     body = await project_edits.read_payload(request)
     if request.method == "DELETE":
         if not active or active.id != body.get("id"):
             raise HTTPException(409, "That job has already ended.")
         if active.state == "running":
             active.cancelled = True
+            active.save()
         return JSONResponse(active.report(), headers=NO_CACHE)
     if selecting and selecting.state == "running":
         raise HTTPException(409, "Navi is already selecting photos. Finish that selection first.")
     if active and active.state == "running":
         raise HTTPException(409, "Navi is already making an album.")
     project_id = body.get("projectId")
+    if "resume" in body:
+        if project_id is not None and not isinstance(project_id, str):
+            raise HTTPException(400, "Choose the original project.")
+        job = current_album(library, project_id)
+        if not job or job.id != body["resume"] or job.sourceProjectId != project_id:
+            raise HTTPException(409, "This album job has ended.")
+        host = navi.configured_host()
+        inputs = job._journal.inputs(host)
+        job.resume()
+        active = job
+        active.task = asyncio.create_task(run(job, library, host, inputs["groups"], job.brief, job.maximum))
+        return JSONResponse(active.report(), status_code=202, headers=NO_CACHE)
     if "projectId" in body:
         if not isinstance(project_id, str) or "groups" in body:
             raise HTTPException(400, "Choose a single project as the album source.")
@@ -213,6 +262,8 @@ async def endpoint(request, library):
         raise HTTPException(400, "Select a shoot and a limit between 1 and 60 photos.")
     brief = project_media.read_text(body, "brief", 400) if "brief" in body else ""
     host = navi.configured_host()
-    active = Job(total=len(groups), sourceProjectId=project_id)
+    job = Job(total=len(groups), sourceProjectId=project_id, brief=brief, maximum=maximum)
+    job._journal = Journal.start(album_journal(library, project_id), job, host, {"groups": groups})
+    active = job
     active.task = asyncio.create_task(run(active, library, host, groups, brief, maximum))
     return JSONResponse(active.report(), status_code=202, headers=NO_CACHE)

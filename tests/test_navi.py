@@ -52,7 +52,7 @@ class NaviTest(unittest.TestCase):
             response.status = status
             response.read.return_value = b'{"error":"private details"}'
             with self.assertRaises(HTTPException) as error:
-                navi.exchange(navi.configured_host(), "/api/chat", {"prompt": "test"})
+                navi.exchange(navi.configured_host(), navi.CHAT_ROUTE, {"prompt": "test"})
             self.assertNotIn("private details", error.exception.detail)
         self.assertEqual(connection.call_count, 5)
         self.assertEqual(connection.return_value.request.call_args.kwargs["headers"]["Origin"],
@@ -61,27 +61,66 @@ class NaviTest(unittest.TestCase):
     @patch("backend.navi.asyncio.sleep", new_callable=AsyncMock)
     @patch("backend.navi.exchange")
     def test_saved_chat_polls_own_id_without_sending_media_when_disabled(self, exchange, sleep):
-        calls = []
-
-        def respond(host, path, data=None):
-            calls.append(path)
-            if data:
-                self.assertFalse(any(data[key] for key in ("use_device_worker", "full_access", "image_generation")))
-                self.assertNotIn("image", data)
-                self.assertIn("Morning.png", data["prompt"])
-                self.assertNotIn(self.photo["id"], data["prompt"])
-                self.assertNotIn(str(self.project), data["prompt"])
-                return {"id": data["id"]}
-            if len(calls) == 2:
-                return {"activity": "Thinking", "preview": "incomplete"}
-            return {"reply": '{"edits":{"1":{"title":"Sunrise"}}}'}
-
-        exchange.side_effect = respond
+        thread = "navi-4041e329-bd93-4571-9a24-70d109a3383c"
+        exchange.side_effect = [
+            {"thread": thread}, navi.TemporaryError(503, "Lost reply"),
+            {"state": "running"}, {"state": "done", "reply": '{"edits":{"1":{"title":"Sunrise"}}}'},
+        ]
         plan = self.ask(items=self.items, coverItemId=None, includePreview=False)
-        request_id = exchange.call_args_list[0].args[2]["id"]
-        self.assertEqual(calls, ["/api/chat", *["/api/native/reply/" + request_id] * 2])
+        self.assertEqual([call.args[1] for call in exchange.call_args_list], ["/api/codex-chats"] * 4)
+        create, data, lookup, poll = [call.args[2] for call in exchange.call_args_list]
+        self.assertEqual(create, {"create": "navi", "name": "Fotofiks · Coast", "project_id": self.project.name})
+        self.assertEqual(data.keys(), {"thread", "prompt", "message_id"})
+        self.assertEqual(data["thread"], thread)
+        self.assertIn("Morning.png", data["prompt"])
+        self.assertNotIn(self.photo["id"], data["prompt"])
+        self.assertNotIn(str(self.project), data["prompt"])
+        self.assertEqual(lookup, {"thread": thread, "lookup_message_id": data["message_id"]})
+        self.assertEqual(poll, lookup)
         self.assertEqual(plan["changes"], {self.photo["id"]: {"title": "Sunrise"}})
         self.assertEqual(project_media.list_items(self.project), self.items)
+
+    @patch("backend.navi.exchange")
+    def test_unsupported_or_non_navi_chat_never_gets_a_prompt_or_image(self, exchange):
+        for thread in ("Main", "navi-anything", self.project.name, None):
+            exchange.return_value = {"thread": thread}
+            with self.assertRaises(HTTPException):
+                self.ask(itemId=self.photo["id"], draft={"title": "Sky"})
+        self.assertEqual(exchange.call_count, 4)
+        for call in exchange.call_args_list:
+            self.assertEqual(call.args[2].keys(), {"project_id", "name", "create"})
+
+    @patch("backend.navi.asyncio.sleep", new_callable=AsyncMock)
+    @patch("backend.navi.exchange")
+    def test_missing_upload_retries_same_id_with_previews_and_utf8_brief(self, exchange, sleep):
+        thread = "navi-4041e329-bd93-4571-9a24-70d109a3383c"
+        exchange.side_effect = [
+            {"thread": thread}, navi.TemporaryError(503, "Lost connection"), {"state": "missing"},
+            {"saved": True, "reply": '{"message":"Keep it as is."}'},
+        ]
+        self.ask(itemId=self.photo["id"], draft={"title": "Sky"}, file={"name": "brief.csv", "text": "天空,light"})
+        create, first, lookup, second = [call.args[2] for call in exchange.call_args_list]
+        self.assertEqual(first, second)
+        self.assertIn("image", first)
+        self.assertEqual(b64decode(first["file"]["data"]).decode(), "天空,light")
+        self.assertEqual(lookup, {"thread": thread, "lookup_message_id": first["message_id"]})
+
+    @patch("backend.navi.asyncio.sleep", new_callable=AsyncMock)
+    @patch("backend.navi.exchange")
+    def test_transient_errors_stop_after_three_retries(self, exchange, sleep):
+        exchange.side_effect = navi.TemporaryError(503, "offline")
+        with self.assertRaises(navi.TemporaryError):
+            self.ask(items=self.items, includePreview=False)
+        self.assertEqual(exchange.call_count, 4)
+        self.assertTrue(all("prompt" not in call.args[2] for call in exchange.call_args_list))
+
+    @patch("backend.navi.exchange")
+    def test_invalid_files_stay_local(self, exchange):
+        for name, text in (("../photo.md", "A"), ("a.txt", "a" * 15999), ("a.yml", "a\x00"),
+                           ("a.zip", "zip"), ("b.txt", "  ")):
+            with self.assertRaises(HTTPException):
+                self.ask(itemId=self.photo["id"], draft={"title": "Sky"}, file={"name": name, "text": text})
+        exchange.assert_not_called()
 
     @patch("backend.navi.saved_reply", new_callable=AsyncMock)
     def test_individual_draft_preserves_other_edits_and_optional_image_is_resized(self, saved):

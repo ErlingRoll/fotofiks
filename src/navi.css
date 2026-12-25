@@ -150,7 +150,9 @@
 .shoot-strip { display: flex; gap: 6px; margin-bottom: 10px; }
 .shoot-strip img { min-width: 0; width: calc((100% - 24px) / 5); aspect-ratio: 1.1; object-fit: cover; border-radius: 7px; }
 .shoot-limit { display: flex; justify-content: space-between; align-items: center; }
-.shoot-limit input { width: 84px; padding: 7px 12px; }
+.navi-brief { display: inline-flex; align-items: center; min-height: 32px; color: var(--color-accent); cursor: pointer; }
+.navi-brief:focus-within { outline: 2px solid currentColor; outline-offset: 2px; }
+.shoot-limit input { width: 122px; padding: 7px 12px; }
 .shoot-dialog progress { width: 100%; accent-color: var(--color-accent); }
 .shoot-dialog.shoot-ready { width: min(1120px, calc(100% - 24px)); height: 92dvh; }
 .shoot-ready iframe { min-height: 0; flex: 1; width: 100%; }

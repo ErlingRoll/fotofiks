@@ -12,19 +12,33 @@ from starlette.concurrency import run_in_threadpool as local
 from starlette.exceptions import HTTPException
 from starlette.responses import JSONResponse
 
+from .navi_progress import Journal
 from . import navi, navi_plan, navi_style, project_edits, project_media as media, shoot, shoot_jobs, shoot_proof
 
 
 @dataclass
 class Selection(shoot_jobs.Job):
     mode: str = "add"
-    brief: str = ""
     revision: str = ""
     picks: list = field(default_factory=list)
 
 
-# Like album jobs, these last for the lifetime of the API. Keep one proposal per project.
+# Only running jobs need a live task. Restore interrupted or finished work on demand.
 proposals: dict[Path, Selection] = {}
+
+
+def current(project):
+    if project not in proposals:
+        job = Journal.load(project / ".navi-selection.sqlite3", Selection)
+        if job and job.sourceProjectId == project.name:
+            proposals[project] = job
+    return proposals.get(project)
+
+
+def discard(project, job):
+    if proposals.get(project) is job:
+        job._journal.clear()
+        proposals.pop(project)
 
 
 def archive(project, job, ids):
@@ -192,7 +206,8 @@ async def run(job, project, library, host, groups, maximum, cover):
             else:
                 captures = await local(shoot_jobs.project_sources, project, groups, Path(temp))
             prefs = await local(navi_style.preferences, project)
-            picks = await Selector(job, host, prefs, cover).select(captures, maximum)
+            chat = navi.ProjectChat(host, project, job._journal)
+            picks = await Selector(job, chat, prefs, cover).select(captures, maximum)
             job.check()
         job.picks, job.state = picks, "ready"
     except HTTPException as error:
@@ -201,6 +216,9 @@ async def run(job, project, library, host, groups, maximum, cover):
         logging.exception("Photo selection failed")
         job.state, job.error = "failed", "Could not compare these photos. Check your files and disk space."
 
+    finally:
+        job.save()
+
 
 def last_removal(project):
     if (project / "items.sqlite3").is_file():
@@ -208,7 +226,24 @@ def last_removal(project):
             return restorable(db)
 
 
+def check_idle():
+    if any(job and job.state == "running" for job in (shoot_jobs.active, shoot_jobs.selecting)):
+        raise HTTPException(409, "Navi is already working on an album or selection.")
+
+
 async def start(project, library, body):
+    if "resume" in body:
+        items, cover = await local(media.album_contents, project)
+        job = current(project)
+        if not job or body["resume"] != job.id or job.revision != media.revision(items, cover):
+            raise HTTPException(409, "This project or selection changed. Start over.")
+        host = navi.configured_host()
+        inputs = job._journal.inputs(host)
+        check_idle()
+        job.resume()
+        shoot_jobs.selecting = job
+        job.task = asyncio.create_task(run(job, project, library, host, inputs["groups"], job.maximum, inputs["cover"]))
+        return job
     mode = body.get("mode")
     brief = media.read_text(body, "brief", 400) if "brief" in body else ""
     maximum = body.get("maximum")
@@ -234,10 +269,10 @@ async def start(project, library, body):
         )):
             raise HTTPException(400, "Choose new photos from the Library.")
     host = navi.configured_host()
-    if any(job and job.state == "running" for job in (shoot_jobs.active, shoot_jobs.selecting)):
-        raise HTTPException(409, "Navi is already working on an album or selection.")
+    check_idle()
     job = Selection(sourceProjectId=project.name, mode=mode, brief=brief, stage="Preparing photos",
-                    total=len(groups), revision=media.revision(items, cover))
+                    total=len(groups), revision=media.revision(items, cover), maximum=maximum)
+    job._journal = Journal.start(project / ".navi-selection.sqlite3", job, host, {"groups": groups, "cover": protected})
     shoot_jobs.selecting = proposals[project] = job
     job.task = asyncio.create_task(run(job, project, library, host, groups, maximum, protected))
     return job
@@ -245,14 +280,14 @@ async def start(project, library, body):
 
 async def endpoint(request, project, library):
     if request.method == "GET":
-        job = proposals.get(project)
+        job = current(project)
         last = None if job and job.state == "running" else await local(last_removal, project)
         return JSONResponse({"job": job.report() if job else None, "restore": last}, headers=shoot_jobs.NO_CACHE)
     body = await project_edits.read_payload(request)
     if request.method == "POST":
         job = await start(project, library, body)
         return JSONResponse(job.report(), status_code=202)
-    job = proposals.get(project)
+    job = current(project)
     if request.method == "PUT":
         await local(restore, project, body.get("batch"))
     else:
@@ -261,13 +296,13 @@ async def endpoint(request, project, library):
         if request.method == "DELETE":
             if job.state == "running":
                 job.cancelled = True
+                job.save()
             else:
-                proposals.pop(project)
+                discard(project, job)
             return JSONResponse({})
         if job.state != "ready" or body.get("mode") != job.mode:
             raise HTTPException(409, "Review the current selection first.")
         await local(apply, project, library, job, body)
-        if proposals.get(project) is job:
-            proposals.pop(project)
+        discard(project, job)
     items, cover = await local(media.album_contents, project)
     return JSONResponse({"items": items, "coverItemId": cover})

@@ -8,7 +8,10 @@ import './navi.css'
 
 interface Status {
   id: string
-  state: 'running' | 'failed' | 'ready' | 'cancelled'
+  brief: string
+  maximum: number
+  saved: number
+  state: 'paused' | 'running' | 'failed' | 'ready' | 'cancelled'
   stage: string
   completed: number
   total: number
@@ -19,8 +22,6 @@ interface Status {
   error: string
 }
 
-const endpoint = '/api/navi/album'
-
 type Source =
   | { project: Project; items: ProjectItem[] }
   | { project?: undefined; items: LibraryItem[]; selected: boolean; hidden: number }
@@ -30,6 +31,7 @@ export default function ShootAlbum(props: Source & {
   onOpen: (project: Project) => void
 }) {
   const { project, disabled, onOpen } = props
+  const endpoint = '/api/navi/album' + (project ? '?projectId=' + project.id : '')
   const dialog = useRef<HTMLDialogElement>(null)
   const [open, setOpen] = useState(false)
   const [brief, setBrief] = useState('')
@@ -47,7 +49,8 @@ export default function ShootAlbum(props: Source & {
   const sameSource = status?.sourceProjectId === (project?.id ?? null)
   const running = status?.state === 'running'
   const result = sameSource && status?.id !== dismissed ? status?.project : null
-  const title = running ? 'Album progress' : result ? 'Album ready' : 'Make album with Navi'
+  const paused = status && sameSource && !running && !status.project && status.id !== dismissed
+  const title = paused ? 'Resume album' : running ? 'Album progress' : result ? 'Album ready' : 'Make album with Navi'
 
   useEffect(() => {
     const controller = new AbortController()
@@ -61,26 +64,30 @@ export default function ShootAlbum(props: Source & {
         setError('')
         if (job?.state === 'running') timer = window.setTimeout(poll, 1100)
       } catch (e) {
-        if (!controller.signal.aborted) setError(e instanceof Error ? e.message : 'Connection lost.')
+        if (!controller.signal.aborted) {
+          setError(e instanceof Error ? e.message : 'Connection lost.')
+          timer = window.setTimeout(poll, 4000)
+        }
       }
     }
     if (!saving) void poll()
     return () => { window.clearTimeout(timer); controller.abort() }
-  }, [refresh, saving])
+  }, [refresh, saving, endpoint, open])
 
-  async function submit(cancel: boolean) {
+  async function submit(cancel: boolean, resume = false) {
     if (saving) return
     setSaving(true)
     setSubmitError('')
     try {
       const response = await fetch(endpoint, {
         method: cancel ? 'DELETE' : 'POST', headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(cancel ? { id: status?.id } : {
+        body: JSON.stringify(cancel ? { id: status?.id } : resume ? { resume: status?.id, projectId: project?.id } : {
           brief, maximum: Number(maximum),
           ...(project ? { projectId: project.id, items: copies }
             : { groups: photos.map(photo => photo.versions.map(file => file.id)) }),
         }),
       })
+      setDismissed('')
       setStatus(await readResponse<Status>(response, 'Could not update the album job.'))
     } catch (e) {
       setSubmitError(e instanceof Error ? e.message : 'Connection lost.')
@@ -92,7 +99,7 @@ export default function ShootAlbum(props: Source & {
   const Icon = running ? LuLoaderCircle : result ? LuCircleCheck : project ? LuBookOpen : LuSparkles
   return <>
     <button type="button" className={project ? 'button button-primary' : 'library-action shoot-start'} aria-haspopup="dialog"
-      aria-label={title} title={title} disabled={disabled && !running && !result}
+      aria-label={title} title={title} disabled={disabled && !running && !result && !paused}
       onClick={() => { setOpen(true); dialog.current?.showModal() }}>
       <Icon className={running ? 'animate-spin' : ''} size={16} aria-hidden="true" />
       <span>{title}</span>{!project && <b>{running ? 'Busy' : result ? 'Ready' : 'Album'}</b>}
@@ -100,7 +107,6 @@ export default function ShootAlbum(props: Source & {
     {createPortal(<dialog className={'navi-dialog shoot-dialog' + (result ? ' shoot-ready' : '')}
       ref={dialog} onClose={() => {
         setOpen(false)
-        if (status && !running && !result) setDismissed(status.id)
         setSubmitError('')
       }} aria-labelledby="shoot-heading" onKeyDown={e => e.stopPropagation()}>
       <header>
@@ -119,11 +125,19 @@ export default function ShootAlbum(props: Source & {
           {!!result.skipped && <p>{result.skipped} files could not be read.</p>}
         </div>
         {open && <iframe title="Reviewed album" sandbox="allow-scripts" src={`/api/projects/${result.id}/album/preview`} />}
-      </> : running ? (
+      </> : paused ? (
+        <div className="navi-content" role="status">
+          <h3>{status.state === 'cancelled' ? 'Album stopped' : 'Album paused'}</h3>
+          {status.error && <p className="navi-error">{status.error}</p>}
+          {status.brief && <p>{status.brief}</p>}
+          <p><strong>{status.saved}</strong> saved {status.saved === 1 ? 'reply' : 'replies'} · Up to {status.maximum} photos</p>
+          <p className="navi-hint">Resume uses the original photos and reuses matching replies. Only a reviewed album is saved as a project.</p>
+        </div>
+      ) : running ? (
         <div className="navi-content" role="status">
           <h3>{status.cancelled ? 'Stopping…' : status.stage}</h3>
           <progress value={status.completed} max={status.total} aria-label={status.stage} />
-          <p className="navi-hint">{status.completed} of {status.total} in this step. You can close this window and keep working. Leave the Fotofiks server running.</p>
+          <p className="navi-hint">{status.completed} of {status.total} in this step. You can close this window and keep working. {status.saved} {status.saved === 1 ? 'reply' : 'replies'} saved.</p>
           {!!status.skipped && <p>{status.skipped} unreadable files skipped.</p>}
         </div>
       ) : (
@@ -151,9 +165,7 @@ export default function ShootAlbum(props: Source & {
           <p>{project
             ? 'Navi starts with your saved edits, selects and develops photos, then reviews the album before saving it as a new project. This project stays unchanged.'
             : 'Navi will compare shots, develop the keepers, design the book and review it before saving a new project. Originals stay in your library.'}</p>
-          <p className="navi-hint">This sends previews and detail crops, including faces, to Navi’s saved chat in several rounds. {project && 'Saved settings, titles, captions and project direction are included. '}She can use her memory and your style settings. Large shoots can take a while.</p>
-          {sameSource && status?.state === 'failed' && status.id !== dismissed && <p className="navi-error" role="alert">{status.error}</p>}
-          {sameSource && status?.state === 'cancelled' && status.id !== dismissed && <p role="status">Stopped. No project was added. Sent messages may remain in saved chat.</p>}
+          <p className="navi-hint">This sends previews and detail crops, including faces, to a dedicated project chat in several rounds. {project && 'Saved settings, titles, captions and project direction are included. '}She can use her memory and your style settings. Large shoots can take a while.</p>
         </div>
       )}
       {submitError && <div className="navi-error px-5 pb-2" role="alert">{submitError}</div>}
@@ -168,6 +180,14 @@ export default function ShootAlbum(props: Source & {
             dialog.current?.close()
             onOpen(result)
           }}><LuBookOpen size={16} /> Open project</button>
+        </> : paused ? <>
+          <button type="button" className="button button-secondary" disabled={saving} onClick={() => {
+            setDismissed(status.id)
+            setBrief(status.brief)
+            setMaximum(String(status.maximum))
+          }}>Start over</button>
+          <button type="button" className="button button-primary" disabled={saving}
+            onClick={() => void submit(false, true)}>Resume album</button>
         </> : running ? <>
           {sameSource && <button type="button" className="button button-secondary" disabled={saving || status.cancelled}
             onClick={() => void submit(true)}>Cancel album</button>}

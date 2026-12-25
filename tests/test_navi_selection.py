@@ -13,6 +13,10 @@ from starlette.exceptions import HTTPException
 from backend import navi, navi_plan, navi_selection as selection, navi_style, project_edits, project_media as media, shoot_jobs
 
 
+send_to_project = navi.saved_reply
+THREAD = "navi-d0fe7982-561b-47b9-81e4-bd78a171bd2a"
+
+
 def picks(*numbers):
     return {"picks": [{"photo": n, "reason": "Light on the petals"} for n in numbers]}
 
@@ -65,6 +69,68 @@ class SelectionTest(unittest.IsolatedAsyncioTestCase):
         await shoot_jobs.selecting.task
         self.assertEqual(self.replies, [])
         return (await self.request())["job"]
+
+    async def test_reopen_selection_recovers_unconfirmed_review_without_another_upload(self):
+        with patch.object(navi, "saved_reply", send_to_project), patch.object(navi, "exchange") as exchange:
+            exchange.side_effect = [
+                {"thread": THREAD}, {"saved": True, "reply": json.dumps(picks(2))},
+                HTTPException(503, "offline"),
+            ]
+            start = await self.start("add", groups=[[key] for key in self.keys])
+            failed = await self.wait()
+            self.assertEqual((failed["state"], failed["saved"], failed["maximum"]), ("failed", 1, None))
+            message = exchange.call_args.args[2]["message_id"]
+            # Simulate a hard restart with only a running snapshot on disk.
+            previous = shoot_jobs.selecting
+            previous.state = "running"
+            previous.save()
+            selection.proposals.clear()
+            shoot_jobs.selecting = None
+            restored = (await self.request())["job"]
+            self.assertEqual(restored["state"], "paused")
+            self.assertEqual(restored["id"], start["id"])
+            with patch.object(navi, "configured_host", return_value="different"), self.assertRaises(HTTPException):
+                await self.request("POST", resume=start["id"])
+            exchange.reset_mock()
+            exchange.side_effect = [{"thread": THREAD}, {"state": "done", "reply": json.dumps(picks(2))}]
+            await self.request("POST", resume=start["id"])
+            result = await self.wait()
+            self.assertEqual(exchange.call_count, 2)
+            self.assertEqual(exchange.call_args.args[2], {"thread": THREAD, "lookup_message_id": message})
+            self.assertEqual((result["state"], result["saved"]), ("ready", 2))
+            self.assertEqual(result["picks"][0]["id"], self.keys[1])
+            selection.proposals.clear()
+            self.assertEqual((await self.request())["job"], result)
+            await self.request("PATCH", mode="add", id=start["id"], ids=[self.keys[1]])
+            selection.proposals.clear()
+            self.assertIsNone((await self.request())["job"])
+
+    async def test_resume_retries_a_malformed_correction_without_repeating_earlier_turns(self):
+        with patch.object(navi, "saved_reply", send_to_project), patch.object(navi, "exchange") as exchange:
+            exchange.side_effect = [
+                {"thread": THREAD}, {"saved": True, "reply": json.dumps(picks(1))},
+                {"saved": True, "reply": "broken"}, {"saved": True, "reply": "broken again"},
+                {"thread": THREAD}, {"saved": True, "reply": json.dumps(picks(1))},
+            ]
+            job = await self.start("add", groups=[self.keys[:1]])
+            self.assertEqual((await self.wait())["state"], "failed")
+            await self.request("POST", resume=job["id"])
+            self.assertEqual((await self.wait())["state"], "ready")
+            self.assertEqual(exchange.call_count, 6)
+            self.assertIn("Invalid response", exchange.call_args.args[2]["prompt"])
+
+    async def test_changed_thread_or_project_blocks_resuming_receipts(self):
+        with patch.object(navi, "saved_reply", send_to_project), patch.object(navi, "exchange") as exchange:
+            exchange.side_effect = [{"thread": THREAD}, HTTPException(503, "offline"),
+                                    {"thread": THREAD[:-1] + "f"}]
+            job = await self.start("add", groups=[self.keys[:1]])
+            await self.wait()
+            await self.request("POST", resume=job["id"])
+            self.assertIn("original Navi chat", (await self.wait())["error"])
+            media.add_items(self.project, self.sources[2:3])
+            with self.assertRaises(HTTPException):
+                await self.request("POST", resume=job["id"])
+            self.assertEqual(exchange.call_count, 3)
 
     async def test_empty_project_select_review_and_apply_subset(self):
         folder = media.create_folder(self.project, {"name": "Dusk"})

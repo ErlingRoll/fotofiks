@@ -11,7 +11,9 @@ type Scope = 'all' | 'visible' | 'checked'
 interface Job {
   id: string
   mode: Mode
-  state: 'running' | 'ready' | 'failed' | 'cancelled'
+  maximum: number | null
+  saved: number
+  state: 'paused' | 'running' | 'ready' | 'failed' | 'cancelled'
   brief: string
   stage: string
   completed: number
@@ -54,10 +56,11 @@ export default function NaviSelection({ project, items, coverItemId, all, visibl
     add: 'Choose the strongest, most varied moments for “' + project.name + '”. Skip unrelated photos and near duplicates.',
     remove: 'Find weaker repeats and clear technical misses. Protect unique moments.',
   })
-  const [limit, setLimit] = useState('40')
+  const [limit, setLimit] = useState('')
   const [status, setStatus] = useState<Status>()
   const [error, setError] = useState('')
   const [saving, setSaving] = useState(false)
+  const [offline, setOffline] = useState(false)
   const [retry, setRetry] = useState(0)
   const [excluded, setExcluded] = useState<string[]>([])
   const [expanded, setExpanded] = useState('')
@@ -65,7 +68,8 @@ export default function NaviSelection({ project, items, coverItemId, all, visibl
   const job = status?.job
   const running = job?.state === 'running'
   const ready = job?.state === 'ready'
-  const title = running ? 'Selecting photos' : ready ? 'Review selection' : 'Select with Navi'
+  const paused = job && !running && !ready
+  const title = paused ? 'Resume selection' : running ? 'Selecting photos' : ready ? 'Review selection' : 'Select with Navi'
   const copies = items.filter(item => item.kind === 'image')
   const canRemove = copies.some(item => item.id !== coverItemId)
   const mode = canRemove ? requestedMode : 'add'
@@ -91,10 +95,14 @@ export default function NaviSelection({ project, items, coverItemId, all, visibl
         const response = await fetch(endpoint, { signal: controller.signal, cache: 'no-store' })
         const data = await readResponse<Status>(response, 'Could not check the selection.')
         if (controller.signal.aborted) return
+        setOffline(false)
         setStatus(data)
         if (data.job?.state === 'running') timer = window.setTimeout(poll, 1400)
-      } catch (e) {
-        if (!controller.signal.aborted) setError(e instanceof Error ? e.message : 'Connection lost.')
+      } catch {
+        if (!controller.signal.aborted) {
+          setOffline(true)
+          timer = window.setTimeout(poll, 4000)
+        }
       }
     }
     void poll()
@@ -144,11 +152,18 @@ export default function NaviSelection({ project, items, coverItemId, all, visibl
         <button type="button" className="icon-button" disabled={saving} aria-label="Close selection"
           onClick={() => dialog.current?.close()}><LuX size={18} /></button>
       </header>
-      {running ? <div className="navi-content" role="status">
+      {paused ? <div className="navi-content" role="status">
+        <h3>{job.state === 'cancelled' ? 'Selection stopped' : 'Selection paused'}</h3>
+        {job.error && <p className="navi-error">{job.error}</p>}
+        <p>{job.brief}</p>
+        <p><strong>{job.saved}</strong> saved {job.saved === 1 ? 'reply' : 'replies'} · {job.mode === 'remove'
+          ? 'Review removals' : job.maximum ? 'Up to ' + count(job.maximum) : 'No photo limit'}</p>
+        <p className="navi-hint">Resume uses the original photos and reuses matching replies. Nothing changes until you approve the selection.</p>
+      </div> : running ? <div className="navi-content" role="status">
         <h3>{job.cancelled ? 'Stopping…' : job.stage + ' · ' + job.completed + ' of ' + job.total}</h3>
         <progress value={job.completed} max={job.total} />
         <p>{job.brief}</p>
-        <p className="navi-hint">You can close this window while Navi works. Nothing changes until you review her picks.</p>
+        <p className="navi-hint">{job.saved} {job.saved === 1 ? 'reply' : 'replies'} saved. You can close this window while Navi works. Nothing changes until you review her picks.</p>
       </div> : ready ? <div className="navi-content">
         <div>
           <h3>{picks.length ? count(picks.length) + (removing ? ' to remove from this project' : ' to add to ' + addingTo)
@@ -181,8 +196,6 @@ export default function NaviSelection({ project, items, coverItemId, all, visibl
           {unavailable && <p role="alert" className="navi-error">A selected photo is unavailable. Reload or start over.</p>}
         </>}
       </div> : status ? <div className="navi-content">
-        {job?.state === 'failed' && <p role="alert" className="navi-error">{job.error}</p>}
-        {job?.state === 'cancelled' && <p role="status">Stopped. No project changes were made.</p>}
         {status.restore && <button type="button" className="navi-profile" disabled={busy}
           onClick={() => void send('PUT', { batch: status.restore?.batch }, 'Removed photos restored with their edits.')}>
           <LuRotateCcw size={16} /> Restore last removal ({status.restore.count})
@@ -211,15 +224,25 @@ export default function NaviSelection({ project, items, coverItemId, all, visibl
             onChange={e => setBriefs({ ...briefs, [mode]: e.target.value })} />
         </label>
         {!removing && <label className="shoot-limit">Maximum photos
-          <input className="field" type="number" min={1} disabled={busy} value={limit} placeholder="All" onChange={e => setLimit(e.target.value)} />
+          <input className="field" type="number" min={1} disabled={busy} value={limit} placeholder="Unlimited" onChange={e => setLimit(e.target.value)} />
         </label>}
-        <p className="navi-hint">Navi’s saved chat receives your brief, style and numbered previews of {count(available)} in batches.
+        <p className="navi-hint">This project’s Navi chat receives your brief, style and numbered previews of {count(available)} in batches.
           You’ll review her picks before anything changes.</p>
       </div> : !error && <div role="status" className="navi-content">Checking selection…</div>}
+      {offline && <p role="status" className="navi-hint px-4 pb-2">Reconnecting to Fotofiks…</p>}
       {error && <div role="alert" className="navi-error px-4 pb-3">{error} <button type="button" className="navi-dislike"
         onClick={() => { setError(''); setRetry(n => n + 1) }}>Refresh</button></div>}
       <footer>
-        {running || ready ? <>
+        {paused ? <>
+          <button type="button" className="button button-secondary" disabled={busy} onClick={() => {
+            setMode(job.mode)
+            setBriefs({ ...briefs, [job.mode]: job.brief })
+            setLimit(job.maximum?.toString() ?? '')
+            void send('DELETE', { id: job.id })
+          }}>Start over</button>
+          <button type="button" className="button button-primary" disabled={busy}
+            onClick={() => void send('POST', { resume: job.id })}>Resume selection</button>
+        </> : running || ready ? <>
           <button type="button" className="button button-secondary" disabled={busy || job.cancelled}
             onClick={() => void send('DELETE', { id: job.id })}>{running ? 'Cancel selection' : 'Start over'}</button>
           {running ? <button type="button" className="button button-primary" disabled={saving}

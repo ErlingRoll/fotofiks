@@ -113,6 +113,7 @@ function NaviDialog({ target, close }: { target: Target; close: () => void }) {
   const request = useRef<AbortController | null>(null)
   const titleId = useId()
   const [prompt, setPrompt] = useState('')
+  const [attachment, setAttachment] = useState<File>()
   const [includePreview, setIncludePreview] = useState(() => 'item' in target || target.items.length <= 100)
   const [style, setStyle] = useState<Style | null>(null)
   const [editingStyle, setEditingStyle] = useState(false)
@@ -177,8 +178,18 @@ function NaviDialog({ target, close }: { target: Target; close: () => void }) {
     try {
       const scope = single ? { itemId: target.item.id, draft: editorDraft(target) }
         : { items, coverItemId: target.coverItemId }
+      let file
+      if (attachment) {
+        if (attachment.size > 64000) throw new Error('Choose a shorter UTF-8 file.')
+        try {
+          const text = new TextDecoder('utf-8', { fatal: true }).decode(await attachment.arrayBuffer())
+          file = { name: attachment.name, text }
+        } catch {
+          throw new Error('Choose a readable UTF-8 file.')
+        }
+      }
       const result = await post<Suggestion>(url,
-        { ...scope, prompt, includePreview }, controller.signal)
+        { ...scope, prompt, includePreview, file }, controller.signal)
       setPlan(result)
     } catch (e) {
       if (!controller.signal.aborted) setError(e instanceof Error ? e.message : 'Could not reach Navi.')
@@ -300,13 +311,23 @@ function NaviDialog({ target, close }: { target: Target; close: () => void }) {
                 onClick={() => { setPrompt(idea); field.current?.focus() }}>{label}</button>)}
             </div>
             <div>
+              <label className="navi-brief">
+                <input type="file" className="sr-only" disabled={!!busy} accept=".txt,.md,.csv,.tsv,.json,.jsonl,.yaml,.yml"
+                  onChange={event => { setAttachment(event.target.files?.[0]); event.target.value = '' }} />
+                {attachment ? 'Replace brief' : 'Attach a brief'}
+              </label>
+              {attachment && <button className="navi-dislike ml-2 max-w-full truncate" type="button" disabled={!!busy}
+                onClick={() => setAttachment(undefined)}>Remove {attachment.name}</button>}
+              <p className="navi-hint">Optional UTF-8 file · TXT, Markdown, CSV, TSV, JSON, JSONL or YAML</p>
+            </div>
+            <div>
               <label className="navi-share">
                 <input type="checkbox" checked={includePreview} disabled={!!busy || items.length > 100}
                   onChange={event => setIncludePreview(event.target.checked)} />
                 {single ? video ? 'Include a video still' : 'Include a photo preview'
                   : items.length > 100 ? 'Preview sheets support up to 100 items' : 'Include a numbered sheet of previews'}
               </label>
-              <p className="navi-hint">Navi’s saved chat receives your request, style, filenames, text and settings.
+              <p className="navi-hint">This project’s Navi chat receives your request, style, filenames, text, settings and any attached brief.
                 {includePreview ? ' With previews, Navi can compare her edits in a second message.'
                   : ' No images or visual review.'}
                 {busy && ' Closing stops waiting. Navi may still reply.'}</p>

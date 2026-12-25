@@ -134,19 +134,16 @@ class VisualSession:
             raise HTTPException(422, "This review exceeds Navi’s message limit. Try a smaller album.")
         for attempt in range(2):
             self.job.check()
-            try:
-                reply = await navi.saved_reply(self.host, {"prompt": prompt, "image": image}, self.job)
-            except HTTPException as error:
-                if error.status_code == 409 and not attempt:
-                    await self.job.wait()
-                    continue
-                raise
+            data = {"prompt": prompt, "image": image}
+            reply = await navi.saved_reply(self.host, data, self.job)
             self.job.check()
             try:
                 value = json.loads(re.sub(r"^\s*```(?:json)?\s*|\s*```\s*$", "", reply, flags=re.I))
                 ensure(isinstance(value, dict))
                 return parse(value)
             except (KeyError, ValueError, TypeError, HTTPException, RecursionError):
+                if attempt and self.job._journal:
+                    self.job.saved -= self.job._journal.reject(data)
                 prompt += "\nInvalid response. Check field names, value limits and photo numbers. Retry JSON only."
         raise HTTPException(502, f"Navi could not complete {stage.lower()}. No unreviewed project was saved.")
 

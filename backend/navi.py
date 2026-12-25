@@ -4,6 +4,8 @@ import json
 import os
 import re
 import time
+from base64 import b64encode
+from dataclasses import dataclass
 from http.client import HTTPException as ProtocolError, HTTPSConnection
 from pathlib import Path
 from uuid import uuid4
@@ -13,6 +15,7 @@ from starlette.exceptions import HTTPException
 from starlette.requests import Request
 
 from . import navi_plan, navi_preview, navi_style, project_media
+from .navi_progress import Journal
 
 
 def configured_host() -> str:
@@ -28,55 +31,135 @@ def configured_host() -> str:
     return match[1]
 
 
-def exchange(host: str, path: str, data: dict | None = None) -> dict:
-    # Use only the configured host, with normal TLS verification and no forwarding or redirects.
-    connection = HTTPSConnection(host, timeout=10)
+CHAT_ROUTE = "/api/codex-chats"
+
+
+class TemporaryError(HTTPException):
+    """The server may have accepted the message even when the response was lost."""
+
+
+@dataclass
+class ProjectChat:
+    host: str
+    project: Path
+    journal: Journal | None = None
+    thread: str = ""
+
+    def creation(self):
+        path = self.project / "project.json"
+        name = json.loads(path.read_text(encoding="utf-8"))["name"] if path.is_file() else "Album " + self.project.name[:8]
+        title = "Fotofiks · " + " ".join(name.split())
+        return {"create": "navi", "project_id": self.project.name, "name": title[:80].strip()}
+
+
+def exchange(host: str, path: str, data: dict) -> dict:
+    # No forwarding, redirects, or fallback to Main. A long named send can outlive this connection.
+    connection = HTTPSConnection(host, timeout=30 if "message_id" in data else 10)
     try:
-        body = json.dumps(data, ensure_ascii=False).encode() if data is not None else None
-        connection.request("POST" if body else "GET", path, body=body,
+        body = json.dumps(data, ensure_ascii=False).encode()
+        connection.request("POST", path, body=body,
                            headers={"Origin": f"https://{host}", "Content-Type": "application/json"})
         response = connection.getresponse()
-        if response.status == 409:
-            raise HTTPException(409, "Navi is busy. Wait for the current reply to finish and try again.")
-        if response.status == 403:
+        if (response.status in (408, 429) or response.status >= 500
+                or response.status == 409 and "message_id" in data):
+            raise TemporaryError(503, "Navi is busy or unreachable. Check the project chat and try again.")
+        if response.status in (401, 403):
             raise HTTPException(503, "Connect to Tailscale with the account that owns Navi.")
-        if response.status == 400 and data and "image" in data:
-            raise HTTPException(400, "Navi declined this request. Try again without previews.")
-        if response.status not in (200, 202):
-            raise HTTPException(502, "Navi could not complete the request. Check saved chat before retrying.")
+        if response.status != 200:
+            if "create" in data:
+                raise HTTPException(409, "Cannot open the project chat. Check that Navi is updated and the chat is active.")
+            raise HTTPException(400, "Navi declined the request. Check the project chat and any attached file.")
         result = json.loads(response.read(512 * 1024))
         if not isinstance(result, dict) or "error" in result or result.get("history_cleared"):
             raise ValueError
         return result
     except (OSError, ProtocolError) as error:
-        raise HTTPException(503, "Lost contact with Navi. Check Tailscale and saved chat before retrying.") from error
+        raise TemporaryError(503, "Lost contact with Navi. Check Tailscale and the project chat.") from error
     except (ValueError, RecursionError) as error:
-        raise HTTPException(502, "Navi’s reply is unavailable. Check saved chat before retrying.") from error
+        raise TemporaryError(502, "Navi’s reply is unavailable. Check the project chat.") from error
     finally:
         connection.close()
 
 
-async def saved_reply(host: str, data: dict, request: Request) -> str:
-    request_id = str(uuid4())
-    data.update(id=request_id, full_access=False, image_generation=False, use_device_worker=False)
-    receipt = await run_in_threadpool(exchange, host, "/api/chat", data)
-    if receipt.get("id") != request_id:
-        raise HTTPException(502, "Navi did not confirm the request. Check saved chat before retrying.")
-    deadline = time.monotonic() + 180
+async def connected(request):
+    if await request.is_disconnected():
+        raise HTTPException(499, "Stopped waiting for Navi.")
+
+
+async def saved_reply(chat: ProjectChat, data: dict, request) -> str:
+    # Persist the receipt *before* the first upload. Resume by looking up that same ID.
+    journal = chat.journal
+    if journal:
+        message, lookup, reply = journal.receipt(data)
+        if reply is not None:
+            return reply
+    else:
+        message, lookup = str(uuid4()), False
+    deadline = time.monotonic() + 300
+    failures = 0
     while time.monotonic() < deadline:
-        if await request.is_disconnected():
-            raise HTTPException(499, "Stopped waiting for Navi.")
-        result = await run_in_threadpool(exchange, host, "/api/native/reply/" + request_id)
-        if "activity" not in result:
-            if isinstance(result.get("reply"), str):
-                return result["reply"]
-            raise HTTPException(502, "Navi did not return a text reply.")
-        await asyncio.sleep(1)
-    raise HTTPException(504, "Navi is still working. Check saved chat before retrying.")
+        await connected(request)
+        try:
+            if not chat.thread:
+                result = await run_in_threadpool(exchange, chat.host, CHAT_ROUTE, chat.creation())
+                thread = result.get("thread")
+                if not isinstance(thread, str) or not re.fullmatch(
+                        r"navi-[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}", thread):
+                    raise HTTPException(502, "Navi did not confirm a separate project chat.")
+                if journal:
+                    journal.bind(thread)
+                chat.thread = thread
+                continue
+            if lookup:
+                result = await run_in_threadpool(exchange, chat.host, CHAT_ROUTE,
+                                                {"thread": chat.thread, "lookup_message_id": message})
+                state = result.get("state")
+                if state == "running":
+                    await asyncio.sleep(2)
+                    continue
+                if state == "missing":
+                    lookup = False
+                    continue
+                if state != "done":
+                    raise HTTPException(502, "Navi could not confirm this turn. Check the project chat before starting over.")
+            else:
+                lookup = True
+                result = await run_in_threadpool(exchange, chat.host, CHAT_ROUTE,
+                                                dict(data, thread=chat.thread, message_id=message))
+                if result.get("saved") is not True:
+                    raise TemporaryError(502, "Navi could not confirm a saved reply.")
+            if not isinstance(result.get("reply"), str):
+                raise HTTPException(502, "Navi did not return a text reply.")
+            if journal:
+                journal.complete(message, result["reply"])
+                request.saved += 1
+                request.save()
+            return result["reply"]
+        except TemporaryError:
+            if failures >= 3:
+                raise
+            for _ in range(2 ** failures):
+                await asyncio.sleep(1)
+                await connected(request)
+            failures += 1
+    raise HTTPException(504, "Navi may still be working. Check the project chat before retrying.")
+
+
+def brief_file(value):
+    if isinstance(value, dict):
+        name, text = value.get("name"), value.get("text")
+        if (isinstance(name, str) and 0 < len(name) <= 255 and name.isprintable()
+                and "/" not in name and "\\" not in name
+                and Path(name).suffix.lower() in (".txt", ".md", ".csv", ".tsv", ".json", ".jsonl", ".yaml", ".yml")
+                and isinstance(text, str) and text.strip() and len(text) <= 16000
+                and not re.search(r"[\x00-\x08\x0b\x0c\x0e-\x1f\ud800-\udfff]", text)):
+            return {"name": name, "data": b64encode(text.encode()).decode()}
+    raise HTTPException(400, "Attach a nonempty UTF-8 text, Markdown, CSV, TSV, JSON, JSONL or YAML file.")
 
 
 async def suggest(project: Path, body: dict, request: Request) -> dict:
-    host = configured_host()
+    chat = ProjectChat(configured_host(), project)
+    attachment = brief_file(body["file"]) if "file" in body else None
     idea, preview = body.get("prompt"), body.get("includePreview", True)
     if (not isinstance(idea, str) or not 1 <= len(idea.strip()) <= 2000
             or re.search(r"[\ud800-\udfff]", idea) or type(preview) is not bool):
@@ -100,9 +183,13 @@ async def suggest(project: Path, body: dict, request: Request) -> dict:
                                                style=style, review=bool(before), metrics=metrics)}
         if images:
             data["image"] = await run_in_threadpool(navi_preview.sheet, images, single, before)
-        if await request.is_disconnected():
-            raise HTTPException(499, "Cancelled before sending.")
-        reply = await saved_reply(host, data, request)
+        if attachment:
+            # Reserve space for both host attachment markers and filenames.
+            if len(data["prompt"]) + len(body["file"]["text"]) + len(attachment["name"]) + 100 > 16000:
+                raise HTTPException(400, "Shorten the attached file or request to fit Navi’s message limit.")
+            data["file"] = attachment
+        await connected(request)
+        reply = await saved_reply(chat, data, request)
         return navi_plan.parse_reply(reply, sequence, cover_id, single, review=bool(before))
 
     try:
