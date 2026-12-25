@@ -146,7 +146,7 @@ class ShootTest(unittest.TestCase):
             exchange.side_effect = [{"thread": thread}, {"saved": True, "reply": '{"keep":[1,2]}'},
                                     HTTPException(503, "offline")]
             job = asyncio.run(request("POST", groups=self.groups, brief="Summer", maximum=2))
-            self.assertEqual(exchange.call_args_list[0].args[2]["project_id"], job["id"])
+            self.assertEqual(exchange.call_args_list[0].args[1]["project_id"], job["id"])
             self.assertEqual(asyncio.run(request())["saved"], 1)
             shoot_jobs.active = None
             exchange.side_effect = [{"thread": thread}, {"state": "done", "reply": json.dumps(design([2, 1]))},

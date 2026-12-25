@@ -1,5 +1,11 @@
 # Fotofiks agent guidelines
 
+## Keep Navi’s Main chat private
+
+- Main is for the owner and Navi herself. Agents, automations and integrations must never use Main to send messages, tasks, approvals or tests. Never steer, edit or delete messages there. An agent working on Navi has no special access.
+- Never read, search or monitor Main, its previews, replies or records. The sole exception for others is an explicitly owner-authorized, scoped, read-only review through the `review-navi` skill and the enrolled `navi_review` tool. Stop if either is unavailable. Each review requires its own authorization. Never use another route or delegate access.
+- Use only named project chats for Fotofiks and fictional fixtures for tests. Use dedicated health or release endpoints to check a deployment. If the only route requires Main, stop and explain.
+
 ## Keep agent work in separate worktrees
 
 - Treat the primary checkout and any checkout used by the user or another agent as their workspace. Keep their current branch and use your own worktree for development, even if their checkout is clean. The only routine integration in the primary checkout is the final fast-forward of clean local main described below.

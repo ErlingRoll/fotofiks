@@ -31,7 +31,7 @@ def configured_host() -> str:
     return match[1]
 
 
-CHAT_ROUTE = "/api/codex-chats"
+NAMED_THREAD = re.compile(r"navi-[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}")
 
 
 class TemporaryError(HTTPException):
@@ -52,12 +52,27 @@ class ProjectChat:
         return {"create": "navi", "project_id": self.project.name, "name": title[:80].strip()}
 
 
-def exchange(host: str, path: str, data: dict) -> dict:
-    # No forwarding, redirects, or fallback to Main. A long named send can outlive this connection.
+def project_request(data: dict) -> bool:
+    fields = data.keys()
+    if fields == {"create", "project_id", "name"}:
+        project_id = data["project_id"]
+        return (data["create"] == "navi" and isinstance(project_id, str)
+                and re.fullmatch(r"[a-f0-9]{32}", project_id) is not None)
+    thread = data.get("thread")
+    if not isinstance(thread, str) or not NAMED_THREAD.fullmatch(thread):
+        return False
+    required = {"thread", "prompt", "message_id"}
+    return fields == {"thread", "lookup_message_id"} or required <= fields <= required | {"file", "image"}
+
+
+def exchange(host: str, data: dict) -> dict:
+    # Keep the destination fixed even for retries and recovery. Never follow redirects.
+    if not project_request(data):
+        raise HTTPException(400, "Fotofiks can only use a named Navi project chat.")
     connection = HTTPSConnection(host, timeout=30 if "message_id" in data else 10)
     try:
         body = json.dumps(data, ensure_ascii=False).encode()
-        connection.request("POST", path, body=body,
+        connection.request("POST", "/api/codex-chats", body=body,
                            headers={"Origin": f"https://{host}", "Content-Type": "application/json"})
         response = connection.getresponse()
         if (response.status in (408, 429) or response.status >= 500
@@ -101,17 +116,16 @@ async def saved_reply(chat: ProjectChat, data: dict, request) -> str:
         await connected(request)
         try:
             if not chat.thread:
-                result = await run_in_threadpool(exchange, chat.host, CHAT_ROUTE, chat.creation())
+                result = await run_in_threadpool(exchange, chat.host, chat.creation())
                 thread = result.get("thread")
-                if not isinstance(thread, str) or not re.fullmatch(
-                        r"navi-[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}", thread):
+                if not isinstance(thread, str) or not NAMED_THREAD.fullmatch(thread):
                     raise HTTPException(502, "Navi did not confirm a separate project chat.")
                 if journal:
                     journal.bind(thread)
                 chat.thread = thread
                 continue
             if lookup:
-                result = await run_in_threadpool(exchange, chat.host, CHAT_ROUTE,
+                result = await run_in_threadpool(exchange, chat.host,
                                                 {"thread": chat.thread, "lookup_message_id": message})
                 state = result.get("state")
                 if state == "running":
@@ -124,7 +138,7 @@ async def saved_reply(chat: ProjectChat, data: dict, request) -> str:
                     raise HTTPException(502, "Navi could not confirm this turn. Check the project chat before starting over.")
             else:
                 lookup = True
-                result = await run_in_threadpool(exchange, chat.host, CHAT_ROUTE,
+                result = await run_in_threadpool(exchange, chat.host,
                                                 dict(data, thread=chat.thread, message_id=message))
                 if result.get("saved") is not True:
                     raise TemporaryError(502, "Navi could not confirm a saved reply.")

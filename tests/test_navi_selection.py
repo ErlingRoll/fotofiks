@@ -79,7 +79,7 @@ class SelectionTest(unittest.IsolatedAsyncioTestCase):
             start = await self.start("add", groups=[[key] for key in self.keys])
             failed = await self.wait()
             self.assertEqual((failed["state"], failed["saved"], failed["maximum"]), ("failed", 1, None))
-            message = exchange.call_args.args[2]["message_id"]
+            message = exchange.call_args.args[1]["message_id"]
             # Simulate a hard restart with only a running snapshot on disk.
             previous = shoot_jobs.selecting
             previous.state = "running"
@@ -96,7 +96,7 @@ class SelectionTest(unittest.IsolatedAsyncioTestCase):
             await self.request("POST", resume=start["id"])
             result = await self.wait()
             self.assertEqual(exchange.call_count, 2)
-            self.assertEqual(exchange.call_args.args[2], {"thread": THREAD, "lookup_message_id": message})
+            self.assertEqual(exchange.call_args.args[1], {"thread": THREAD, "lookup_message_id": message})
             self.assertEqual((result["state"], result["saved"]), ("ready", 2))
             self.assertEqual(result["picks"][0]["id"], self.keys[1])
             selection.proposals.clear()
@@ -117,7 +117,7 @@ class SelectionTest(unittest.IsolatedAsyncioTestCase):
             await self.request("POST", resume=job["id"])
             self.assertEqual((await self.wait())["state"], "ready")
             self.assertEqual(exchange.call_count, 6)
-            self.assertIn("Invalid response", exchange.call_args.args[2]["prompt"])
+            self.assertIn("Invalid response", exchange.call_args.args[1]["prompt"])
 
     async def test_changed_thread_or_project_blocks_resuming_receipts(self):
         with patch.object(navi, "saved_reply", send_to_project), patch.object(navi, "exchange") as exchange:

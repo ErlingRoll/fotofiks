@@ -46,13 +46,49 @@ class NaviTest(unittest.TestCase):
                 navi.configured_host()
 
     @patch("backend.navi.HTTPSConnection")
+    def test_rejects_non_project_actions_before_connecting(self, connection):
+        thread = "navi-4041e329-bd93-4571-9a24-70d109a3383c"
+        message = "b873c2f1-f455-47ad-a782-fb07b6294481"
+        for payload in (
+            {"prompt": "test", "id": message},
+            {"create": "navi", "name": "Other"},
+            {"create": "navi", "name": "Other", "project_id": "Main"},
+            {"thread": "Main", "message_id": message, "prompt": "test"},
+            {"thread": "Main", "lookup_message_id": message},
+            {"thread": thread[5:], "prompt": "test", "message_id": message},
+            {"thread": thread, "saved_archived": True},
+            {"thread": thread, "prompt": "test", "message_id": message, "full_access": True},
+        ):
+            with self.subTest(fields=payload.keys()), self.assertRaises(HTTPException):
+                navi.exchange(navi.configured_host(), payload)
+        connection.assert_not_called()
+
+    @patch("backend.navi.asyncio.sleep", new_callable=AsyncMock)
+    @patch("backend.navi.HTTPSConnection")
+    def test_transport_only_posts_to_named_chat_including_lost_reply(self, connection, sleep):
+        thread = "navi-4041e329-bd93-4571-9a24-70d109a3383c"
+        response = connection.return_value.getresponse.return_value
+        response.status = 200
+        response.read.side_effect = [
+            json.dumps({"thread": thread}).encode(), TimeoutError(),
+            json.dumps({"state": "done", "reply": '{"message":"Looks good."}'}).encode(),
+        ]
+        self.ask(items=self.items, includePreview=False)
+        calls = connection.return_value.request.call_args_list
+        self.assertEqual([call.args for call in calls], [("POST", "/api/codex-chats")] * 3)
+        create, sent, recovered = [json.loads(call.kwargs["body"]) for call in calls]
+        self.assertEqual(create["project_id"], self.project.name)
+        self.assertEqual(sent["thread"], thread)
+        self.assertEqual(recovered, {"thread": thread, "lookup_message_id": sent["message_id"]})
+
+    @patch("backend.navi.HTTPSConnection")
     def test_no_redirects_or_response_details_passed_through(self, connection):
         response = connection.return_value.getresponse.return_value
         for status in (301, 403, 409, 500, 200):
             response.status = status
             response.read.return_value = b'{"error":"private details"}'
             with self.assertRaises(HTTPException) as error:
-                navi.exchange(navi.configured_host(), navi.CHAT_ROUTE, {"prompt": "test"})
+                navi.exchange(navi.configured_host(), navi.ProjectChat(navi.configured_host(), self.project).creation())
             self.assertNotIn("private details", error.exception.detail)
         self.assertEqual(connection.call_count, 5)
         self.assertEqual(connection.return_value.request.call_args.kwargs["headers"]["Origin"],
@@ -67,8 +103,7 @@ class NaviTest(unittest.TestCase):
             {"state": "running"}, {"state": "done", "reply": '{"edits":{"1":{"title":"Sunrise"}}}'},
         ]
         plan = self.ask(items=self.items, coverItemId=None, includePreview=False)
-        self.assertEqual([call.args[1] for call in exchange.call_args_list], ["/api/codex-chats"] * 4)
-        create, data, lookup, poll = [call.args[2] for call in exchange.call_args_list]
+        create, data, lookup, poll = [call.args[1] for call in exchange.call_args_list]
         self.assertEqual(create, {"create": "navi", "name": "Fotofiks · Coast", "project_id": self.project.name})
         self.assertEqual(data.keys(), {"thread", "prompt", "message_id"})
         self.assertEqual(data["thread"], thread)
@@ -88,7 +123,7 @@ class NaviTest(unittest.TestCase):
                 self.ask(itemId=self.photo["id"], draft={"title": "Sky"})
         self.assertEqual(exchange.call_count, 4)
         for call in exchange.call_args_list:
-            self.assertEqual(call.args[2].keys(), {"project_id", "name", "create"})
+            self.assertEqual(call.args[1].keys(), {"project_id", "name", "create"})
 
     @patch("backend.navi.asyncio.sleep", new_callable=AsyncMock)
     @patch("backend.navi.exchange")
@@ -99,7 +134,7 @@ class NaviTest(unittest.TestCase):
             {"saved": True, "reply": '{"message":"Keep it as is."}'},
         ]
         self.ask(itemId=self.photo["id"], draft={"title": "Sky"}, file={"name": "brief.csv", "text": "天空,light"})
-        create, first, lookup, second = [call.args[2] for call in exchange.call_args_list]
+        create, first, lookup, second = [call.args[1] for call in exchange.call_args_list]
         self.assertEqual(first, second)
         self.assertIn("image", first)
         self.assertEqual(b64decode(first["file"]["data"]).decode(), "天空,light")
@@ -112,7 +147,7 @@ class NaviTest(unittest.TestCase):
         with self.assertRaises(navi.TemporaryError):
             self.ask(items=self.items, includePreview=False)
         self.assertEqual(exchange.call_count, 4)
-        self.assertTrue(all("prompt" not in call.args[2] for call in exchange.call_args_list))
+        self.assertTrue(all("prompt" not in call.args[1] for call in exchange.call_args_list))
 
     @patch("backend.navi.exchange")
     def test_invalid_files_stay_local(self, exchange):
