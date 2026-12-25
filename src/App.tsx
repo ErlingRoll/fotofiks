@@ -1,3 +1,4 @@
+import PhotoLocation from './PhotoLocation'
 import {
   LuAperture as Aperture, LuArrowDown as ArrowDown, LuArrowDownToLine as ArrowDownToLine,
   LuArrowUp as ArrowUp, LuChevronDown as ChevronDown,
@@ -5,7 +6,7 @@ import {
   LuFolderOpen as FolderOpen, LuMaximize2 as Expand, LuCheckCheck as InProject,
   LuImage as ImageIcon, LuImages as Images, LuListChecks as ListChecks, LuLoaderCircle as LoaderCircle,
   LuPanelsTopLeft as PanelsTopLeft, LuPencil as Pencil, LuPlus as Plus,
-  LuTag as Tag, LuTrash2 as Trash, LuX as X,
+  LuMapPin as MapPin, LuTag as Tag, LuTrash2 as Trash, LuX as X,
 } from 'react-icons/lu'
 import { useCallback, useEffect, useMemo, useRef, useState, type DragEvent, type ReactNode } from 'react'
 import { toast, type Id } from 'react-toastify'
@@ -88,6 +89,7 @@ function LibraryEntry({ item, version, selected, inProject, onSelect, onExpand }
         <span className="library-card-meta">
           <span>{formatType(version.extension)} · {formatSize(version.size)}</span>
           {inProject && <InProject size={15} className="ml-auto shrink-0 text-accent" aria-label="In this project" title="In this project" />}
+          {item.versions.some(file => file.location) && <MapPin size={13} className="shrink-0 text-accent" aria-label="Geotagged" />}
           {item.tags.length > 0 && <Tag size={13} className="shrink-0 text-accent" aria-label="Tagged" />}
         </span>
       </span>
@@ -747,6 +749,10 @@ export default function App() {
               <div><dt>Size</dt><dd>{formatSize(preview.size)}</dd></div>
             </dl>
           )}
+          <PhotoLocation items={editItems} onSaved={(ids, location) => {
+            setFiles(current => current.map(file => ids.has(file.id) ? { ...file, location } : file))
+            toast.success(location ? 'Location saved.' : 'Location removed.')
+          }} />
           {!bulkMode && preview && addToProjectButton}
           {!project && <p className="text-xs text-muted">Select or create a project first.</p>}
           {projectError && <p className="text-xs text-muted">Open Project to retry loading project media.</p>}

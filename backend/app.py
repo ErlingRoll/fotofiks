@@ -196,7 +196,7 @@ def media_records():
 
 
 def list_media(_request: Request) -> JSONResponse:
-    labels = organization.media_labels(LIBRARY)
+    labels = organization.media_metadata(LIBRARY)
     placements = library_folders.placements(LIBRARY)
     items = [library_item(item, labels, placements) for item in media_records()]
     items.sort(key=lambda item: item["importedAt"], reverse=True)
@@ -257,6 +257,8 @@ def trash_library_entries(database: sqlite3.Connection, folders: list[dict], fil
         labels_path = LIBRARY / "organization.sqlite3"
         if files and labels_path.is_file():
             database.execute("ATTACH DATABASE ? AS organization", (str(labels_path),))
+            if database.execute("SELECT 1 FROM organization.sqlite_master WHERE name = 'photo_locations' AND type = 'table'").fetchone():
+                database.executemany("DELETE FROM organization.photo_locations WHERE item_id = ?", ((item_id,) for item_id in files))
             if database.execute("SELECT 1 FROM organization.sqlite_master WHERE name = 'media_labels' AND type = 'table'").fetchone():
                 database.executemany("DELETE FROM organization.media_labels WHERE item_id = ?", ((item_id,) for item_id in files))
         if folders:
@@ -327,7 +329,7 @@ def import_result(staged: Path, digest: str, name: str, extension: str, size: in
     if size == 0:
         raise HTTPException(400, "This file is empty.")
     item = save_import(staged, digest, name, extension, size, folder_id)
-    labels = organization.media_labels(LIBRARY, digest) if item["duplicate"] else {}
+    labels = organization.media_metadata(LIBRARY, digest) if item["duplicate"] else {}
     placements = library_folders.placements(LIBRARY, item_id=digest) if item["duplicate"] else {}
     item["item"] = library_item(item["item"], labels, placements)
     return JSONResponse(item, status_code=200 if item["duplicate"] else 201)
@@ -433,6 +435,35 @@ def media_directory(item_id: str) -> Path:
     if not re.fullmatch(r"[0-9a-f]{64}", item_id) or not (directory / "item.json").is_file():
         raise HTTPException(404, "Media item not found.")
     return directory
+
+
+def apply_location(body: dict) -> None:
+    if not isinstance(body, dict) or "location" not in body:
+        raise HTTPException(400, "Provide a location or null to remove it.")
+    ids = body.get("itemIds")
+    if not isinstance(ids, list) or not ids or not all(isinstance(key, str) for key in ids):
+        raise HTTPException(400, "Select at least one photo.")
+    location = body["location"]
+    if location is not None:
+        for field, limit in (("lat", 90), ("lng", 180)):
+            value = location.get(field) if isinstance(location, dict) else None
+            if type(value) not in (int, float) or not -limit <= value <= limit:
+                raise HTTPException(400, "Invalid latitude or longitude.")
+
+    with library_folders.write_transaction(LIBRARY):
+        for key in ids:
+            if read_item(media_directory(key))["kind"] != "image":
+                raise HTTPException(400, "Only photos can be geotagged.")
+        organization.update_locations(LIBRARY, ids, location)
+
+
+async def change_location(request: Request) -> JSONResponse:
+    try:
+        body = await request.json()
+    except ValueError as error:
+        raise HTTPException(400, "Invalid location request.") from error
+    await run_in_threadpool(apply_location, body)
+    return JSONResponse({"ok": True})
 
 
 async def change_media_labels(request: Request) -> JSONResponse:
@@ -695,6 +726,7 @@ routes = [
     Route("/api/media/folders", create_library_folder, methods=["POST"]),
     Route("/api/media/folders/{folder_id}", delete_library_folder, methods=["DELETE"]),
     Route("/api/media/folder", move_library_media, methods=["PATCH"]),
+    Route("/api/media/location", change_location, methods=["PATCH"]),
     Route("/api/media/labels", change_media_labels, methods=["PATCH"]),
     Route("/api/media/{item_id}/{variant}", get_media),
     Route("/api/projects", list_projects),

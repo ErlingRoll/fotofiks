@@ -106,12 +106,30 @@ class LibraryFoldersTest(unittest.TestCase):
         trashed, = (app.LIBRARY / ".trash").iterdir()
         self.assertTrue((trashed / photo["id"] / "original.png").is_file())
 
+    def test_batch_location(self):
+        ids = [self.import_photo(color + ".png", color)["item"]["id"] for color in ("blue", "green")]
+        point = {"lat": 0, "lng": -12.34}
+        app.apply_location({"itemIds": ids, "location": point})
+        self.assertEqual(self.import_photo("again.png", "green")["item"]["location"], point)
+        app.apply_media_labels(ids, "tag", "add", "Travel")
+        for invalid in [False, {}, {"lat": True, "lng": 1}, {"lat": 91, "lng": 0}, {"lat": 1, "lng": -181}]:
+            with self.assertRaises(HTTPException):
+                app.apply_location({"itemIds": ids, "location": invalid})
+        with self.assertRaises(HTTPException):
+            app.apply_location({"itemIds": ids + ["0" * 64], "location": None})
+        self.assertEqual([item["location"] for item in self.media().values()], [point, point])
+        app.apply_location({"itemIds": ids, "location": None})
+        for item in self.media().values():
+            self.assertIsNone(item.get("location"))
+            self.assertEqual(item["tags"], ["Travel"])
+
     def test_trashing_files_checks_location_and_clears_organization_before_reimport(self):
         folder = app.create_folder({"name": "Walks"})["id"]
         first = self.import_photo("first.png", "blue")["item"]
         second = self.import_photo("second.png", "green", folder)["item"]
         ids = [first["id"], second["id"]]
         app.move_to_folder({"itemIds": [first["id"]], "folderId": folder})
+        app.apply_location({"itemIds": ids, "location": {"lat": 60, "lng": 10}})
         app.apply_media_labels(ids, "tag", "add", "Travel")
         with self.assertRaises(HTTPException) as error:
             app.delete_library_entries({"folderId": None, "itemIds": ids})
@@ -122,6 +140,7 @@ class LibraryFoldersTest(unittest.TestCase):
 
         reimported = self.import_photo("again.png", "blue")
         self.assertFalse(reimported["duplicate"])
+        self.assertIsNone(reimported["item"].get("location"))
         self.assertEqual(reimported["item"]["id"], first["id"])
         self.assertIsNone(self.media()[first["id"]]["folderId"])
         self.assertEqual(self.media()[first["id"]]["tags"], [])

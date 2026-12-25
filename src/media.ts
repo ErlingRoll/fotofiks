@@ -3,7 +3,13 @@ export interface MediaLabels {
   tags: string[]
 }
 
+export interface PhotoPoint {
+  lat: number
+  lng: number
+}
+
 export interface MediaItem extends MediaLabels {
+  location?: PhotoPoint | null
   id: string
   name: string
   extension: string
