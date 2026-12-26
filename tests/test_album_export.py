@@ -1,5 +1,6 @@
 import asyncio
 import json
+import shutil
 import subprocess
 import time
 import unittest
@@ -39,6 +40,63 @@ class AlbumExportTests(unittest.TestCase):
         self.title = 'May <Flowers> "2026"'
         project = project_edits.create_project(self.root, self.title)
         self.project = self.root / project["id"]
+
+    def test_inline_edits_preserve_book_and_export_the_saved_snapshot(self):
+        source = self.root / "garden.jpg"
+        Image.new("RGB", (140, 110), "green").save(source)
+        photo, = project_media.add_items(self.project, [(
+            dict(id="leaf", kind="image", name=source.name, extension=".jpg", size=source.stat().st_size), source
+        )])["items"]
+        key = photo["id"]
+        project_media.set_cover(self.project, key)
+        with project_media.transaction(self.project) as db:
+            original = project_media.load_item(db, key)
+            original.update(chapter="Forest", layout="opener", language="nb", palette="ink")
+            db.execute("UPDATE items SET record = ?", (json.dumps(original),))
+        save = project_media.save_album_text
+        save(self.project, dict(field="albumTitle", previous=self.title, value="Vår & sommer"))
+        save(self.project, dict(field="introduction", previous="", value="Fra nord til sør"))
+        changes = dict(title="Furu", caption="Kongle", chapter="Skogen", description="Ved <vannet>")
+        for field, value in changes.items():
+            save(self.project, dict(itemId=key, field=field, previous=original.get(field, ""), value=value))
+        self.assertEqual(album_export.project_name(self.project), self.title)
+        self.assertEqual(project_media.album_contents(self.project),
+                         ([project_media.display_item(original | changes)], key))
+        self.assertIn(b"album:save", album_export.album_preview(self.project, editor=True).body)
+        html = album_export.album_preview(self.project).body.decode()
+        job_id = self.start_job("preview")
+        save(self.project, dict(field="albumTitle", previous="Vår & sommer", value="Høst"))
+        save(self.project, dict(itemId=key, field="caption", previous="Kongle", value=""))
+        self.wait_for_job(job_id)
+        with ZipFile(album_export.download_export(self.project, job_id).path) as archive:
+            for page in (html, archive.read("index.html").decode()):
+                for label in ("Vår &amp; sommer", "Fra nord til sør", "Skogen", "Ved &lt;vannet&gt;", "Furu", "Kongle"):
+                    self.assertIn(label, page)
+                self.assertNotIn("album:save", page)
+            pdf = archive.read("book.pdf")
+            self.assertIn(b"/Count 3", pdf)
+            if shutil.which("pdftotext"):
+                printed = subprocess.check_output(["pdftotext", "-", "-"], input=pdf).decode()
+                for label in ("Vår & sommer", "Fra nord til sør", *changes.values()):
+                    self.assertIn(label, printed)
+        refreshed = album_export.album_preview(self.project).body.decode()
+        self.assertIn("Høst", refreshed)
+        self.assertNotIn("Kongle", refreshed)
+
+    def test_text_conflicts_validation_and_retry(self):
+        save = project_media.save_album_text
+        edit = dict(field="albumTitle", previous=self.title, value="Sjø")
+        self.assertEqual(save(self.project, edit), save(self.project, edit))
+        with self.assertRaises(HTTPException) as error:
+            save(self.project, edit | {"value": "Sol"})
+        self.assertEqual(error.exception.status_code, 409)
+        for bad in ({"field": "layout"}, {"value": " "}, {"value": "a" * 121}, {"value": "a\nb"},
+                    {"value": None}, {"itemId": "other"}, {"previous": False}, {"field": "title"}):
+            with self.subTest(bad=bad):
+                with self.assertRaises(HTTPException) as error:
+                    save(self.project, {**edit, "previous": "Sjø", **bad})
+                self.assertEqual(error.exception.status_code, 400)
+        self.assertIn("Sjø", album_export.album_preview(self.project).body.decode())
 
     def test_empty_album(self):
         preview = album_export.album_preview(self.project)

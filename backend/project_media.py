@@ -111,13 +111,55 @@ def current_cover(database: sqlite3.Connection) -> str | None:
     return result[0] if result else None
 
 
-def album_contents(project: Path) -> tuple[list[dict], str | None]:
+def read_album_text(database: sqlite3.Connection) -> dict:
+    if not database.execute("SELECT 1 FROM sqlite_master WHERE name = 'album_text'").fetchone():
+        return {}
+    return dict(database.execute("SELECT field, value FROM album_text"))
+
+
+def save_album_text(project: Path, body: dict) -> dict:
+    """Compare just the edited field so parallel edits to unrelated fields are safe."""
+    field, item_id = body.get("field"), body.get("itemId")
+    limits = {"albumTitle": 120, "introduction": 2000, "chapter": 120,
+              "description": 1000, "title": 120, "caption": 1000}
+    if (not isinstance(field, str) or field not in limits or "value" not in body
+            or not isinstance(body.get("previous"), str)):
+        raise HTTPException(400, "Choose an album text field to change.")
+    header = field in ("albumTitle", "introduction")
+    if (header and item_id is not None) or (not header and not isinstance(item_id, str)):
+        raise HTTPException(400, "Choose the correct album text field.")
+    value = read_text({field: body["value"]}, field, limits[field])
+    if field in ("albumTitle", "chapter") and (not value or "\n" in value):
+        raise HTTPException(400, "Enter a heading on a single line.")
+    with transaction(project) as database:
+        if header:
+            default = project_edits.read_record(project / "project.json")["name"] if field == "albumTitle" else ""
+            current = read_album_text(database).get(field, default)
+        else:
+            item = load_item(database, item_id)
+            if field in ("chapter", "description") and not item.get("chapter"):
+                raise HTTPException(409, "This chapter has changed. Reopen the preview.")
+            current = item.get(field, "")
+        if current != body["previous"] and current != value:
+            raise HTTPException(409, "Text changed elsewhere. Copy your edit and reopen the preview.")
+        if header:
+            database.execute("CREATE TABLE IF NOT EXISTS album_text (field TEXT PRIMARY KEY, value TEXT NOT NULL)")
+            database.execute("INSERT OR REPLACE INTO album_text VALUES (?, ?)", (field, value))
+        else:
+            item[field] = value
+            database.execute("UPDATE items SET record = ? WHERE id = ?", (json.dumps(item, ensure_ascii=False), item_id))
+    return {"value": value, "item": None if header else display_item(item)}
+
+
+def album_contents(project: Path, *, text: dict | None = None) -> tuple[list[dict], str | None]:
     if not (project / 'items.sqlite3').is_file():
         return [], None
     with closing(connect(project)) as database, database:
         database.execute('BEGIN')
         if not database.execute("SELECT 1 FROM sqlite_master WHERE name = 'items'").fetchone():
             return [], None
+        if text is not None:
+            text.update(read_album_text(database))
         return [display_item(item) for item in load_items(database)], current_cover(database)
 
 
@@ -336,11 +378,13 @@ def pin_file(source: Path, destination: Path) -> None:
         shutil.copyfile(source, destination)
 
 
-def pin_items(project: Path, temporary: Path, *, expected_photos: list[dict] | None = None):
+def pin_items(project: Path, temporary: Path, *, expected_photos: list[dict] | None = None, text: dict | None = None):
     """Freeze sources and settings together, even if a copy is removed while a job runs."""
     originals = []
     with transaction(project) as database:
         cover_id = current_cover(database)
+        if text is not None:
+            text.update(read_album_text(database))
         items = load_items(database)
         if expected_photos is not None:
             items = [item for item in items if item["kind"] == "image"]
@@ -361,9 +405,9 @@ def pin_items(project: Path, temporary: Path, *, expected_photos: list[dict] | N
 
 
 @contextmanager
-def snapshot(project: Path) -> Iterator[tuple[list[tuple[dict, Path]], str | None]]:
+def snapshot(project: Path, *, text: dict | None = None) -> Iterator[tuple[list[tuple[dict, Path]], str | None]]:
     with TemporaryDirectory(dir=project) as temporary:
-        yield pin_items(project, Path(temporary))
+        yield pin_items(project, Path(temporary), text=text)
 
 
 def photo_preview_source(source: Path) -> Path:

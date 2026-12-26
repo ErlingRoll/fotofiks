@@ -1125,6 +1125,10 @@ export default function App() {
         {project && <section className="inspector-section album-section" aria-label="Album" hidden={view !== 'project'}>
           <h2>Album</h2>
           <AlbumControls key={project.id} project={project} hasItems={Boolean(projectItems?.length)} revision={projectRevision}
+            onSaved={item => {
+              if (item) setProjectItems(items => items?.map(entry => entry.id === item.id ? item : entry) ?? null)
+              setProjectRevision(current => current + 1)
+            }}
             disabled={working || !projectItems} />
         </section>}
       </aside>

@@ -50,9 +50,9 @@ def pages(items: list[dict], cover_id: str | None):
         yield False, group
 
 
-def frames(group: list[dict], is_cover: bool, bottom: float):
+def frames(group: list[dict], is_cover: bool, bottom: float, *, text_height: int = 0):
     """Yield top-left coordinates. Contain the entire edited photograph in each frame."""
-    top = 108 if is_cover or group[0].get("chapter") else MARGIN
+    top = (108 if is_cover or group[0].get("chapter") else MARGIN) + text_height
     layout = group[0].get("layout")
     if not is_cover and len(group) == SIZES.get(layout):
         if layout == "panorama":
@@ -126,7 +126,7 @@ def proof(title: str, items: list[dict], cover_id: str | None, images: dict[str,
 
 
 def write_pdf(archive: ZipFile, target: Path, title: str, items: list[dict], cover_id: str | None,
-              media: dict[str, str]) -> None:
+              media: dict[str, str], *, introduction: str = "") -> None:
     """Reuse exactly the exported pixels, limiting embedded images to print resolution."""
     from reportlab.lib.utils import ImageReader
     from reportlab.pdfbase import pdfmetrics
@@ -192,9 +192,28 @@ def write_pdf(archive: ZipFile, target: Path, title: str, items: list[dict], cov
             # Keep the caption beside its own photo even with mixed aspect ratios.
             return y + (h + min(h, w * photo.height / photo.width)) / 2
 
+    def text_pages(heading, value):
+        lines = wrap(value, WIDTH - 2 * MARGIN)
+        for start in range(0, len(lines), 28):
+            begin_page()
+            line(heading, MARGIN, 71, WIDTH - 2 * MARGIN, 22, heading=True)
+            for n, text in enumerate(lines[start:start + 28]):
+                line(text, MARGIN, 110 + 15 * n, WIDTH - 2 * MARGIN, 10)
+            book.showPage()
+
     for cover, group in pages(items, cover_id):
-        begin_page(cover)
+        if not cover and introduction:
+            text_pages(title, introduction)
+            introduction = ""
         heading = title if cover else group[0].get("chapter", "")
+        description = group[0].get("description", "") if heading and not cover else ""
+        description_lines = wrap(description, WIDTH - 2 * MARGIN)
+        if len(description_lines) > 4:
+            text_pages(heading, description)
+            description_lines = []
+        begin_page(cover)
+        for n, text in enumerate(description_lines):
+            line(text, WIDTH / 2, 96 + 15 * n, WIDTH - 2 * MARGIN, 10, centered=True)
         if heading:
             line(heading, WIDTH / 2, 71, WIDTH - MARGIN * 2, 35 if cover else 26, centered=True, heading=True)
         notes = [wrap(item.get("caption", ""), w) if not cover else []
@@ -203,7 +222,7 @@ def write_pdf(archive: ZipFile, target: Path, title: str, items: list[dict], cov
         # Long descriptions continue on their own pages instead of shrinking the photographs.
         has_titles = not cover and any(item.get("title") for item in group)
         bottom = HEIGHT - 46 - (28 if has_titles else 0) - (10 + 14 * extra if 0 < extra <= 7 else 0)
-        for (item, x, y, w, h), lines in zip(frames(group, cover, bottom), notes):
+        for (item, x, y, w, h), lines in zip(frames(group, cover, bottom, text_height=15 * len(description_lines)), notes):
             baseline = picture(item, x, y, w, h)
             if has_titles:
                 line(item.get("title", ""), x + w / 2, baseline + 21, w, 15, heading=True, centered=True)
@@ -213,11 +232,5 @@ def write_pdf(archive: ZipFile, target: Path, title: str, items: list[dict], cov
         book.showPage()
         if extra > 7:
             for item in group:
-                lines = wrap(item.get("caption", ""), WIDTH - 2 * MARGIN)
-                for start in range(0, len(lines), 28):
-                    begin_page()
-                    line(item.get("title") or title, MARGIN, 71, WIDTH - 2 * MARGIN, 22, heading=True)
-                    for n, text in enumerate(lines[start:start + 28]):
-                        line(text, MARGIN, 110 + 15 * n, WIDTH - 2 * MARGIN, 10)
-                    book.showPage()
+                text_pages(item.get("title") or title, item.get("caption", ""))
     book.save()

@@ -26,6 +26,8 @@ LOG = logging.getLogger(__name__)
 TEMPLATE = Template(Path(__file__).with_name("album.html").read_text(encoding="utf-8"))
 VIEWER_SCRIPT = Path(__file__).with_name("album_viewer.js").read_text(encoding="utf-8").strip()
 VIEWER_HASH = b64encode(sha256(VIEWER_SCRIPT.encode("utf-8")).digest()).decode("ascii")
+EDITOR_SCRIPT = Path(__file__).with_name("album_editor.js").read_text(encoding="utf-8").strip()
+EDITOR_HASH = b64encode(sha256(EDITOR_SCRIPT.encode("utf-8")).digest()).decode("ascii")
 STYLES = {"classic", "playful", "artsy"}
 QUALITIES = {"full", "preview"}
 JOB_LIFETIME = 3600
@@ -35,7 +37,7 @@ ALBUM_SECURITY = {
     **NO_CACHE,
     "Content-Security-Policy": (
         "default-src 'none'; img-src 'self'; media-src 'self'; style-src 'unsafe-inline'; "
-        f"script-src 'sha256-{VIEWER_HASH}'; "
+        f"script-src 'sha256-{VIEWER_HASH}' 'sha256-{EDITOR_HASH}'; "
         "base-uri 'none'; form-action 'none'; frame-ancestors 'self'"
     ),
 }
@@ -88,7 +90,8 @@ def figure(item: dict, source: str, poster: str | None = None, size="") -> str:
     return f'<figure class="{style}" data-fotofiks-id="{media_id}">{media}{caption(item)}</figure>'
 
 
-def gallery(title: str, figures: list[str], cover_url: str | None = None, *, items: list[dict]) -> str:
+def gallery(title: str, figures: list[str], cover_url: str | None = None, *, items: list[dict],
+            introduction: str = "", editor: bool = False) -> str:
     design = album_book.theme(items)
     nb = any(i.get("language") == "nb" for i in items)
     classes = ""
@@ -110,6 +113,8 @@ def gallery(title: str, figures: list[str], cover_url: str | None = None, *, ite
             if heading := group[0].get("chapter"):
                 chapter += 1
                 blocks.append(f'<h2 class="chapter"><span>{chapter:02}</span>{escape(heading)}</h2>')
+                if description := group[0].get("description"):
+                    blocks.append(f'<div class="description">{escape(description)}</div>')
             end = offset + len(group)
             layout = group[0].get("layout")
             modifier = f" {layout}" if layout in ("panorama", "opener", "feature", "details") and len(group) == album_book.SIZES[layout] else ""
@@ -137,23 +142,28 @@ def gallery(title: str, figures: list[str], cover_url: str | None = None, *, ite
                                       ("This photo could not be loaded.", "Kunne ikke laste bildet."), (">Close<", ">Lukk<")):
             source = source.replace(original, translation)
         template = Template(source)
-    return template.substitute(classes=classes, title=escape(title), summary=summary, cover=cover, gallery=body, viewer=VIEWER_SCRIPT)
+    intro = f'<div class="introduction">{escape(introduction)}</div>' if introduction else ""
+    return template.substitute(classes=classes, title=escape(title), summary=summary, introduction=intro,
+                               cover=cover, gallery=body, viewer=VIEWER_SCRIPT,
+                               editor=f"<script>{EDITOR_SCRIPT}</script>" if editor else "")
 
 
 def project_name(project: Path) -> str:
     return project_edits.read_record(project / "project.json")["name"]
 
 
-def album_preview(project: Path) -> HTMLResponse:
+def album_preview(project: Path, *, editor: bool = False) -> HTMLResponse:
     base = f"/api/projects/{project.name}/album/assets"
-    items, cover_id = project_media.album_contents(project)
+    text = {}
+    items, cover_id = project_media.album_contents(project, text=text)
     figures = [
         figure(item, f"{base}/{item['id']}", item.get("thumbnailUrl"),
                dimensions(item, project_media.original_path(project, item)))
         for item in items
     ]
-    return HTMLResponse(gallery(project_name(project), figures, f'{base}/{cover_id}' if cover_id else None, items=items),
-                        headers=ALBUM_SECURITY)
+    return HTMLResponse(gallery(text.get("albumTitle", project_name(project)), figures,
+                                f'{base}/{cover_id}' if cover_id else None, items=items,
+                                introduction=text.get("introduction", ""), editor=editor), headers=ALBUM_SECURITY)
 
 
 def album_asset(project: Path, asset_id: str) -> FileResponse:
@@ -166,6 +176,7 @@ class ExportJob:
     id: str
     project: Path
     quality: str
+    introduction: str = ""
     total: int = 0
     completed: int = 0
     state: str = "queued"
@@ -263,10 +274,10 @@ def write_archive(
                 raise HTTPException(error.status_code, f'{item["name"]}: {error.detail}') from error
             with JOBS_LOCK:
                 job.completed = index
-        archive.writestr("index.html", gallery(title, figures, cover_url, items=items))
+        archive.writestr("index.html", gallery(title, figures, cover_url, items=items, introduction=job.introduction))
         if album_book.theme(items) and all(item["kind"] == "image" for item in items):
             target = folder / "book.pdf"
-            album_book.write_pdf(archive, target, title, items, cover_id, media)
+            album_book.write_pdf(archive, target, title, items, cover_id, media, introduction=job.introduction)
             archive.write(target, "book.pdf")
             target.unlink()
 
@@ -307,10 +318,12 @@ def start_export(project: Path, *, quality: str = "full") -> JSONResponse:
     job = reserve_export(project, quality)
     try:
         with ExitStack() as resources:
-            snapshot, cover_id = resources.enter_context(project_media.snapshot(project))
+            text = {}
+            snapshot, cover_id = resources.enter_context(project_media.snapshot(project, text=text))
             if not snapshot:
                 raise HTTPException(400, "Add at least one photo or video before exporting.")
-            title = project_name(project)
+            title = text.get("albumTitle", project_name(project))
+            job.introduction = text.get("introduction", "")
             filename = re.sub(r'[<>:"/\\|?*]', "-", title).strip(" .") or "Fotofix"
             suffix = "-album-preview.zip" if quality == "preview" else "-album.zip"
             job.filename = f"{filename}{suffix}"

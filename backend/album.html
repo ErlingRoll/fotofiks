@@ -166,6 +166,17 @@
       .book figcaption { margin-top: .85rem; }
     }
 
+    .introduction, .description {
+      white-space: pre-wrap;
+      overflow-wrap: anywhere;
+      max-width: 60ch;
+      color: var(--muted, #c4bed3);
+      font: 1rem/1.6 system-ui, sans-serif;
+    }
+    .introduction { margin: 1.25rem auto 0; }
+    .book .chapter + .description { margin-top: .85rem; }
+    .book .description + .spread { margin-top: 2rem; }
+
     .album-photo { display: block; cursor: zoom-in; }
     .album-photo:focus-visible { outline: 3px solid #daccf9; outline-offset: -4px; }
     html:has(.photo-viewer[open]) { overflow: hidden; }
@@ -270,6 +281,7 @@
   <header>
     <h1>$title</h1>
     $summary
+    $introduction
     $cover
   </header>
   <main>$gallery</main>
@@ -286,5 +298,6 @@
     </div>
   </dialog>
   <script>$viewer</script>
+  $editor
 </body>
 </html>

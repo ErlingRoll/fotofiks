@@ -678,7 +678,13 @@ def get_project_item_file(request: Request) -> FileResponse:
 
 
 def view_album(request: Request) -> Response:
-    return album_export.album_preview(requested_project(request))
+    return album_export.album_preview(requested_project(request), editor=request.query_params.get("editor") == "1")
+
+
+async def update_album_text(request: Request) -> JSONResponse:
+    body = await project_edits.read_payload(request)
+    result = await run_in_threadpool(project_media.save_album_text, requested_project(request), body)
+    return JSONResponse(result)
 
 
 def get_album_cover(request: Request) -> JSONResponse:
@@ -755,6 +761,7 @@ routes = [
     Route("/api/projects/{project_id}/navi/apply", apply_navi_plan, methods=["POST"]),
     Route("/api/projects/{project_id}/items/{item_id}/{variant}", get_project_item_file),
     Route("/api/projects/{project_id}/album/preview", view_album),
+    Route("/api/projects/{project_id}/album/text", update_album_text, methods=["PATCH"]),
     Route("/api/projects/{project_id}/album/cover", get_album_cover),
     Route("/api/projects/{project_id}/album/cover", update_album_cover, methods=['PATCH']),
     Route("/api/projects/{project_id}/album/assets/{asset_id}", get_album_asset),
