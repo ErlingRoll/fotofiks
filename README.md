@@ -131,6 +131,14 @@ Fotofix loads [Navi’s photography skill](backend/skills/photography/SKILL.md) 
 
 When previews are on and Navi proposes changes, Fotofix renders them locally and sends one more saved-chat message with numbered before-and-after pairs in the proposed order. Navi can confirm or refine the result once. Review the final proposal before applying it. If review fails, the dialog identifies the unreviewed first suggestion.
 
+#### Refine captions with trip history
+
+In an existing project, open **Plan with Navi → Trip captions**. Select a trip-only Google Maps Timeline JSON export or OwnTracks JSON or Recorder .rec files, or combine them in the same file picker. GPX with timed points and CSV with timestamp, latitude and longitude also work. Use UTC or ISO timestamps with explicit offsets, or Unix seconds or milliseconds. This reads exported data, with no connection to a Google or OwnTracks account.
+
+**Match timestamps** reads original capture times (including ARW) and any camera UTC offsets. If the clock is uncertain, compare the counts for Japan, Norway and UTC for photos missing offsets. A higher count alone cannot prove the camera zone. Check a known place and time, choose the zone and match again. Correction adds signed seconds to the camera clock. A minute fast takes −60. Ambiguous daylight-saving times, missing dates and conflicting fixes stay unmatched. Fotofiks uses a visit interval or the nearest fix within two minutes, skipping reported uncertainty over 150 metres. A moving vehicle can still cover a long distance in that time.
+
+Files are processed in memory by the local Fotofiks server. Check the proposed matches before **Suggest labels**. Only the checked photos' numbered previews, current captions, chapters, camera times and approximate areas rounded to 0.01° are sent to this project's saved Navi chat. The full track is never sent to Navi. **Use photos without location history** omits all positioning data. Select individual Norwegian labels to save in place. Use **Undo plan** before closing to revert. This workflow never creates a new album or writes location pins.
+
 #### Teach Navi your style
 
 - Open **Style & art direction** in either dialog. Save personal preferences for this library and a separate brief for this project. Both guide photo and album requests. The current request takes priority.

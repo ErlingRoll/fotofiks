@@ -5,6 +5,7 @@ import type { EditorDraft } from './editorHistory'
 import { readResponse } from './media'
 import type { ProjectItem } from './projectMedia'
 import { emptyPhotoOverlay } from './PhotoOverlayControls'
+import TripCaptions from './TripCaptions'
 import NaviStyle, { type Style } from './NaviStyle'
 import './navi.css'
 
@@ -116,6 +117,7 @@ function NaviDialog({ target, close }: { target: Target; close: () => void }) {
   const [attachment, setAttachment] = useState<File>()
   const [includePreview, setIncludePreview] = useState(() => 'item' in target || target.items.length <= 100)
   const [style, setStyle] = useState<Style | null>(null)
+  const [trip, setTrip] = useState<AbortController | null>(null)
   const [editingStyle, setEditingStyle] = useState(false)
   const [notice, setNotice] = useState('')
   const [busy, setBusy] = useState<'asking' | 'saving' | null>(null)
@@ -150,6 +152,22 @@ function NaviDialog({ target, close }: { target: Target; close: () => void }) {
       .catch(() => { if (!controller.signal.aborted) setError('Could not load your style. Reopen Navi to retry.') })
     return () => controller.abort()
   }, [url])
+
+  async function saveLabels(revision: string, labels: Record<string, string>) {
+    if (single || busy) return
+    setBusy('saving')
+    try {
+      const changes = Object.fromEntries(Object.entries(labels).map(([id, caption]) => [id, { caption }]))
+      const result = await post<AlbumResult>(url + '/apply', {
+        revision, changes, order: items.map(item => item.id), coverItemId: target.coverItemId,
+      })
+      target.onApplied(result)
+      setTrip(null)
+      setUndo(result.undo)
+    } finally {
+      setBusy(null)
+    }
+  }
 
   async function reject() {
     if (!plan || busy) return
@@ -239,14 +257,16 @@ function NaviDialog({ target, close }: { target: Target; close: () => void }) {
       <header>
         <span className="navi-icon"><LuSparkles size={20} aria-hidden="true" /></span>
         <div className="min-w-0 flex-1">
-          <h2 id={titleId}>{editingStyle ? 'Style & art direction' : single ? 'Create with Navi' : 'Plan with Navi'}</h2>
+          <h2 id={titleId}>{trip ? 'Trip captions' : editingStyle ? 'Style & art direction' : single ? 'Create with Navi' : 'Plan with Navi'}</h2>
           <p className="truncate">{single ? target.item.name : target.projectName + ' · ' + (items.length === 1 ? '1 item' : 'All ' + items.length + ' items')}</p>
         </div>
         <button type="button" className="icon-button" aria-label="Close Navi" onClick={close} disabled={busy === 'saving'}>
           <LuX size={20} aria-hidden="true" />
         </button>
       </header>
-      {editingStyle && style ? (
+      {trip && !single ? <TripCaptions url={url + '/trip'} items={items} cover={target.coverItemId} signal={trip.signal}
+        saving={busy === 'saving'} onSave={saveLabels} onBack={() => { trip.abort(); setTrip(null) }} />
+      : editingStyle && style ? (
         <NaviStyle url={url} style={style} onBack={() => setEditingStyle(false)} onSaved={updated => {
           setStyle(updated)
           setEditingStyle(false)
@@ -299,6 +319,12 @@ function NaviDialog({ target, close }: { target: Target; close: () => void }) {
               <span>{style?.learning ? style.lessons.length ? style.lessons.length + ' learned' : 'Learning on'
                 : style ? 'Paused' : 'Loading…'}</span>
             </button>
+            {!single && items.some(item => item.kind === 'image') &&
+              <button className="navi-profile" type="button" disabled={!!busy} onClick={() => {
+                const control = new AbortController()
+                request.current = control
+                setTrip(control)
+              }}>Trip captions <span>Match location history</span></button>}
             {notice && <p role="status" className="navi-hint">{notice}</p>}
             {!single && <p className="navi-hint">Plans keep all items. Use Select with Navi under Project media to add or remove photos.</p>}
             <label>What would you like to create?

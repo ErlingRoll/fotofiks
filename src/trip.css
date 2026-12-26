@@ -1,0 +1,19 @@
+.trip .trip-summary, .trip .trip-result {
+  padding: 12px;
+  background: var(--tinted);
+  border-radius: 10px;
+  font-size: 13px;
+}
+.trip-summary, .trip-check, .trip-actions { display: flex; align-items: center; gap: 10px; }
+.trip-summary svg { flex: none; color: var(--color-accent); }
+.trip-actions { justify-content: space-between; }
+.trip-clock { display: grid; grid-template-columns: minmax(0, 1.35fr) minmax(0, 1fr); gap: 10px; }
+.trip-clock label { min-width: 0; }
+.trip .field { display: block; width: 100%; min-width: 0; padding: 8px; margin: 5px 0; font-weight: 400; font-size: 13px; }
+.trip input[type="file"]::file-selector-button { margin-inline-end: 10px; cursor: pointer; color: var(--color-accent); }
+.trip input[type="checkbox"] { flex: none; width: 16px; height: 16px; accent-color: var(--color-accent); }
+.trip li { align-items: start; gap: 10px; }
+.trip li img { object-fit: contain; }
+.trip li p.navi-hint { font-size: 12px; color: #bbb5c8; }
+.trip .trip-result p { margin-top: 6px; }
+.trip li:has(input:disabled:not(:checked)) { opacity: .72; }
