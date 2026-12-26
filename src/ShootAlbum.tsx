@@ -1,10 +1,12 @@
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useId, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
 import { LuBookOpen, LuCircleCheck, LuLoaderCircle, LuSparkles, LuX } from 'react-icons/lu'
 import { readResponse, type LibraryItem } from './media'
 import type { Project } from './projects'
 import type { ProjectItem } from './projectMedia'
 import './navi.css'
+
+const BRIEF_LIMIT = 400
 
 interface Status {
   id: string
@@ -35,6 +37,13 @@ export default function ShootAlbum(props: Source & {
   const dialog = useRef<HTMLDialogElement>(null)
   const [open, setOpen] = useState(false)
   const [brief, setBrief] = useState('')
+  const briefId = useId()
+  // Count normalized Unicode characters like the server, without truncating pasted text.
+  const cleanBrief = brief.trim().normalize('NFC')
+  const length = Array.from(cleanBrief).length
+  const excess = length - BRIEF_LIMIT
+  const briefError = excess > 0 ? `Remove ${excess} character${excess === 1 ? '' : 's'}.`
+    : /[\p{Cc}\p{Cs}]/u.test(cleanBrief.replaceAll('\n', '')) ? 'Remove tabs or other control characters.' : ''
   const [maximum, setMaximum] = useState('')
   const [status, setStatus] = useState<Status | null>(null)
   const [dismissed, setDismissed] = useState('')
@@ -75,14 +84,14 @@ export default function ShootAlbum(props: Source & {
   }, [refresh, saving, endpoint, open])
 
   async function submit(cancel: boolean, resume = false) {
-    if (saving) return
+    if (saving || (!cancel && !resume && briefError)) return
     setSaving(true)
     setSubmitError('')
     try {
       const response = await fetch(endpoint, {
         method: cancel ? 'DELETE' : 'POST', headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify(cancel ? { id: status?.id } : resume ? { resume: status?.id, projectId: project?.id } : {
-          brief, maximum: maximum ? Number(maximum) : null,
+          brief: cleanBrief, maximum: maximum ? Number(maximum) : null,
           ...(project ? { projectId: project.id, items: copies }
             : { groups: photos.map(photo => photo.versions.map(file => file.id)) }),
         }),
@@ -154,13 +163,22 @@ export default function ShootAlbum(props: Source & {
                 'Use Select to choose a smaller shoot. '}Videos are skipped.</p>
             </>}
           </div>
-          <label>What story should the album tell?
-            <textarea className="field w-full" maxLength={400} rows={3} value={brief}
+          <div>
+            <div className="flex flex-wrap items-baseline justify-between gap-x-3">
+              <label htmlFor={briefId}>What story should the album tell?</label>
+              <span id={briefId + '-count'} className={`text-sm tabular-nums ${briefError ? 'navi-error' : 'navi-hint'}`}>
+                {length} / {BRIEF_LIMIT}
+              </span>
+            </div>
+            <textarea id={briefId} className="field w-full" rows={3} value={brief} disabled={saving}
+              aria-invalid={!!briefError} aria-describedby={briefId + '-count ' + briefId + '-error'}
               placeholder="Let Navi decide, or describe the moments and mood you want to keep."
-              onChange={e => setBrief(e.target.value)} />
-          </label>
+              onChange={e => { setBrief(e.target.value); setSubmitError('') }} />
+            <div id={briefId + '-error'} className="navi-error mt-2 text-sm empty:hidden" role="status">{briefError}</div>
+          </div>
           <label className="shoot-limit">Maximum photos
-            <input className="field" type="number" min={1} placeholder="Unlimited" value={maximum} onChange={e => setMaximum(e.target.value)} />
+            <input className="field" type="number" min={1} placeholder="Unlimited" value={maximum} disabled={saving}
+              onChange={e => { setMaximum(e.target.value); setSubmitError('') }} />
           </label>
           <p>{project
             ? 'Navi starts with your saved edits, selects and develops photos, then reviews the album before saving it as a new project. This project stays unchanged.'
@@ -193,7 +211,7 @@ export default function ShootAlbum(props: Source & {
             onClick={() => void submit(true)}>Cancel album</button>}
           <button type="button" className="button button-primary" onClick={() => dialog.current?.close()}>Run in background</button>
         </> : <button type="button" className="button button-primary" onClick={() => void submit(false)}
-          disabled={!previews.length || disabled || saving || (!!maximum && (!Number.isSafeInteger(+maximum) || +maximum < 1))}>
+          disabled={!previews.length || disabled || saving || !!briefError || (!!maximum && (!Number.isSafeInteger(+maximum) || +maximum < 1))}>
           <LuSparkles size={16} /> Create reviewed album
         </button>}
       </footer>
