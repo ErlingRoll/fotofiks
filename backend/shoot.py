@@ -93,23 +93,46 @@ def book_image(frames, design, edits, previous=None):
         return {"name": "book.jpg", "data": navi_preview.jpeg(proof.convert("RGB"))}
 
 
+class ReviewProblem(ValueError):
+    """Only local validation instructions, never content from a rejected reply."""
+
+
+class ReviewExhausted(HTTPException):
+    """The proof needs a narrower review. Transport and cancellation errors stay separate."""
+
+
 def parse_edits(result, batch, current, *, review):
-    ensure(result.keys() <= ({"approved", "message", "edits"} if review else {"edits"}))
+    if review:
+        if type(result.get("approved")) is not bool or result.keys() - {"approved", "message", "edits"}:
+            raise ReviewProblem("Use only boolean approved, message and optional edits.")
+        try:
+            words(result, "message", 500)
+        except (KeyError, ValueError, HTTPException):
+            raise ReviewProblem("Give a nonempty visual finding in message, at most 500 characters.") from None
+    else:
+        ensure(result.keys() <= {"edits"})
     patches = result.get("edits", {})
-    ensure(isinstance(patches, dict) and patches.keys() <= {str(f.number) for f in batch})
+    if not isinstance(patches, dict) or patches.keys() - {str(f.number) for f in batch}:
+        raise ReviewProblem("Key edits by the printed photo numbers, not row positions.")
     updated = {}
     for key, patch in patches.items():
-        ensure(isinstance(patch, dict) and patch.keys() <= {"title", "caption", "adjustments"})
+        if not isinstance(patch, dict) or patch.keys() - {"title", "caption", "adjustments"}:
+            raise ReviewProblem(f"Photo {key} accepts title, caption and adjustments. Nest controls under adjustments.")
         for name, limit in (("title", 80), ("caption", 180)):
             if name in patch:
                 project_media.read_text(patch, name, limit)
         n = int(key)
-        change = navi_plan.suggested_edit(current[n], dict(patch))
+        try:
+            change = navi_plan.suggested_edit(current[n], dict(patch))
+        except ValueError:
+            raise ReviewProblem(f"Photo {key} needs supported adjustment names only. Omit preset.") from None
         if change:
             updated[n] = {**current[n], **change}
     if review:
-        words(result, "message", 500)
-        ensure(result["approved"] is (not updated))
+        if result["approved"] and updated:
+            raise ReviewProblem("Corrections require approved false. Never approve unseen changes.")
+        if not result["approved"] and not updated:
+            raise ReviewProblem("A rejection needs a concrete change from the current settings.")
     else:
         ensure("edits" in result)
     return updated
@@ -139,11 +162,13 @@ class VisualSession:
         self.host = host
         self.prefix = prefix
 
-    async def ask(self, stage, directions, image, parse):
+    async def ask(self, stage, directions, image, parse, *, review_numbers=()):
         prompt = self.prefix + stage + ". " + directions
         if len(prompt) > 15500:
             raise HTTPException(422, "This review exceeds Navi’s message limit. Try a smaller album.")
-        for attempt in range(2):
+        original = prompt
+        attempts = 3 if review_numbers else 2
+        for attempt in range(attempts):
             self.job.check()
             data = {"prompt": prompt, "image": image}
             reply = await navi.saved_reply(self.host, data, self.job)
@@ -152,10 +177,28 @@ class VisualSession:
                 value = json.loads(re.sub(r"^\s*```(?:json)?\s*|\s*```\s*$", "", reply, flags=re.I))
                 ensure(isinstance(value, dict))
                 return parse(value)
-            except (KeyError, ValueError, TypeError, HTTPException, RecursionError):
-                if attempt and self.job._journal:
+            except (KeyError, ValueError, TypeError, HTTPException, RecursionError) as error:
+                if review_numbers and attempt + 1 < attempts:
+                    reason = "Return one valid JSON object without commentary."
+                    if isinstance(error, ReviewProblem):
+                        reason = str(error)
+                    elif isinstance(error, HTTPException) and error.status_code == 400:
+                        reason = str(error.detail)
+                    # Preserve the original receipt and use distinct, replayable correction turns.
+                    prompt = original + (
+                        f"\nTechnical correction {attempt + 1}. {reason} "
+                        f"Review only {list(review_numbers)} on this proof. JSON only. "
+                        "Include a visual finding in message (1-500 characters). "
+                        "If changes are needed set approved false and give changed absolute values. "
+                        "Only approve if the current render passes without changes.")
+                    self.job.progress("Correcting technical review", self.job.completed, self.job.total)
+                    continue
+                if attempt and self.job._journal and len(review_numbers) <= 1:
                     self.job.saved -= self.job._journal.reject(data)
                 prompt += "\nInvalid response. Check field names, value limits and photo numbers. Retry JSON only."
+        if review_numbers:
+            raise ReviewExhausted(502, f"Navi could not validate the technical review for photo {review_numbers[0]}. "
+                                       "Resume to retry. No unreviewed project was saved.")
         raise HTTPException(502, f"Navi could not complete {stage.lower()}. No unreviewed project was saved.")
 
 
@@ -281,21 +324,34 @@ class Director(VisualSession):
                     self.job.check()
                     if not attempt or n in changes:
                         metrics[n] = await local(shoot_proof.render_proof, frames[n], current[n])
-                states = {n: [edit_context(current[n]), metrics[n]] for n in numbers}
-                changes = await self.ask("Technical review", context +
-                    "Independently inspect each output. Left to right: source, rendered edit, native detail. "
-                    "Check eyes, blur, edge cuts, color and clipping. Correct defects and caption errors. "
-                    'Respond {"approved":true,"message":"visual findings"} or '
-                    '{"approved":false,"message":"reason","edits":{"number":{...}}}. ' + EDIT +
-                    f" Current edits and output readings: {compact(states)}.",
-                    await local(shoot_proof.sheet, batch, "review"),
-                    lambda result: parse_edits(result, batch, current, review=True))
+                try:
+                    changes = await self.technical_review(context, batch, current, metrics)
+                except ReviewExhausted:
+                    if len(batch) == 1:
+                        raise
+                    # A bad group response cannot approve any photo. Check every row independently.
+                    changes = {}
+                    for frame in batch:
+                        self.job.progress("Reviewing individual photos", i * 4, len(targets))
+                        changes.update(await self.technical_review(context, [frame], current, metrics))
                 if not changes:
                     break
                 current.update(changes)
             else:
                 raise HTTPException(422, "Navi could not approve the photo edits. Try a different brief.")
         return current
+
+    async def technical_review(self, context, batch, current, metrics):
+        numbers = [frame.number for frame in batch]
+        states = {n: [edit_context(current[n]), metrics[n]] for n in numbers}
+        return await self.ask("Technical review", context +
+            "Independently inspect each output. Left to right: source, rendered edit, native detail. "
+            "Check eyes, blur, edge cuts, color and clipping. Correct defects and caption errors. "
+            'Respond {"approved":true,"message":"visual findings"} or '
+            '{"approved":false,"message":"reason","edits":{"number":{...}}}. ' + EDIT +
+            f" Current edits and output readings: {compact(states)}.",
+            await local(shoot_proof.sheet, batch, "review"),
+            lambda result: parse_edits(result, batch, current, review=True), review_numbers=numbers)
 
     async def direct(self, groups):
         frames = await self.shortlist(groups)

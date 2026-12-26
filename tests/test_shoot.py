@@ -236,6 +236,66 @@ class ShootTest(unittest.TestCase):
             self.assertIn("Pines", archive.read("index.html").decode())
         self.assertTrue(all(f.read_bytes() == original for f, original in originals.items()))
 
+    def test_technical_review_gives_specific_feedback_and_checks_corrected_render(self):
+        wrong = {"approved": False, "message": "Lighten", "edits": {"77": {"title": "Not in proof"}}}
+        change = {"approved": False, "message": "Lighten", "edits": {"2": {"adjustments": {"exposure": 2}}}}
+        self.run_job([{"keep": [2]}, design([2]), {"edits": {}}, wrong, {**change, "approved": True},
+                      change, APPROVE, APPROVE])
+        self.assertEqual(self.job.state, "ready", self.job.error)
+        self.assertIn("printed photo numbers", self.prompts[4])
+        self.assertIn("Review only [2]", self.prompts[4])
+        self.assertIn("Corrections require approved false", self.prompts[5])
+        self.assertIn('"exposure":2', self.prompts[6])
+        self.assertIn("Final album review.", self.prompts[7])
+
+    def test_technical_review_isolates_rows_and_requires_every_approval(self):
+        thread = "navi-9c558801-3de8-4d44-bd54-02168c18da76"
+        path = shoot_jobs.album_journal(self.library, None)
+        self.job._journal = shoot_jobs.Journal.start(path, self.job, "test", {"groups": self.groups})
+        turns = []
+
+        def run(replies):
+            def exchange(host, data):
+                if "create" in data:
+                    return {"thread": thread}
+                self.assertEqual(data["thread"], thread)
+                self.assertIn("message_id", data)
+                turns.append(data)
+                reply = replies.pop(0)
+                return {"saved": True, "reply": reply if isinstance(reply, str) else json.dumps(reply)}
+            with patch.object(navi, "exchange", exchange):
+                asyncio.run(shoot_jobs.run(self.job, self.library, "test", self.groups, "", None))
+            self.assertEqual(replies, [])
+
+        invalid = {"approved": False, "message": "Needs a fix"}
+        run([{"keep": [1, 2]}, design([1, 2]), {"edits": {}}, "broken", invalid, invalid,
+             APPROVE, {"approved": True}, invalid, invalid])
+        self.assertEqual(self.job.state, "failed")
+        self.assertIn("photo 2", self.job.error)
+        self.assertFalse(list(self.projects.glob("*/project.json")))
+        self.assertEqual(len(turns), 10)
+        self.assertEqual(turns[3]["image"], turns[5]["image"])
+        self.assertNotEqual(turns[6]["image"], turns[5]["image"])
+        self.assertIn("concrete change", turns[5]["prompt"])
+        self.assertIn("visual finding", turns[8]["prompt"])
+        self.assertEqual(self.job.saved, 9)
+        self.job = shoot_jobs.current_album(self.library, None)
+        self.job.resume()
+        run([APPROVE, APPROVE])
+        self.assertEqual(self.job.state, "ready", self.job.error)
+        self.assertEqual(len(turns), 12)
+        self.assertEqual(turns[9]["prompt"], turns[10]["prompt"])
+        self.assertNotEqual(turns[9]["message_id"], turns[10]["message_id"])
+        self.assertIn("Final album review.", turns[-1]["prompt"])
+
+    def test_technical_review_does_not_retry_transport_failures_as_invalid_replies(self):
+        director = shoot.Director(self.job, "test", "", 2, {})
+        with patch.object(navi, "saved_reply", side_effect=HTTPException(503, "offline")) as send:
+            with self.assertRaises(HTTPException) as error:
+                asyncio.run(director.ask("Technical review", "", {}, dict, review_numbers=[1, 2]))
+        self.assertEqual(error.exception.status_code, 503)
+        self.assertEqual(send.await_count, 1)
+
     def test_final_grade_changes_repeat_technical_and_book_checks(self):
         self.run_job([{"keep": [1]}, design([1]), {"edits": {}}, APPROVE,
                       {"approved": False, "message": "Too cool", "edits": {"1": {"adjustments": {"temperature": 5}}}},
