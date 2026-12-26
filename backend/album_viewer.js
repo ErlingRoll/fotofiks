@@ -20,7 +20,24 @@
     if (window.parent !== window) window.parent.postMessage(`fotofix:album-photo-${state}`, '*');
   }
 
+  function warm(index) {
+    const neighbor = photos[index]?.querySelector('img');
+    if (neighbor) neighbor.loading = 'eager';
+  }
+  if ('IntersectionObserver' in window) {
+    const indices = new Map(photos.map((photo, index) => [photo, index]));
+    const observer = new IntersectionObserver(entries => {
+      for (const entry of entries) if (entry.isIntersecting) {
+        warm(indices.get(entry.target) + 1);
+        observer.unobserve(entry.target);
+      }
+    });
+    photos.forEach(photo => observer.observe(photo));
+  }
+
   function show(index) {
+    warm(index - 1);
+    warm(index + 1);
     current = index;
     const photo = photos[index];
     image.alt = photo.querySelector('img').alt;

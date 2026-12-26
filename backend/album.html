@@ -68,6 +68,8 @@
       object-fit: contain;
       background: #100d17;
     }
+    img[width] { height: auto; }
+    .album-cover img { aspect-ratio: 3 / 2; }
     video { aspect-ratio: 16 / 9; }
     figcaption {
       padding: 1rem 1.2rem 1.2rem;
@@ -149,6 +151,15 @@
     .book figcaption p { color: var(--muted); max-width: 58ch; text-wrap: pretty; }
     .book .playful figcaption p { margin-inline: auto; }
     .book .album-photo:focus-visible { outline-color: var(--ink); outline-offset: -4px; }
+    @media (min-width: 42.01rem) {
+      .feature, .details { grid-template-columns: minmax(0, 1.85fr) minmax(0, 1fr); }
+      .book .details figure { display: block; grid-row: auto; align-self: center; }
+      .book .details figure:first-child { grid-row: span 2; }
+      .details figcaption { padding-top: .6rem; }
+      .details figure:not(:first-child) img { max-height: 37svh; }
+      .book .panorama { margin-inline: calc(-.75 * var(--gutter)); }
+      .book .opener { padding: 1rem 9% 3rem; }
+    }
     @media (max-width: 42rem) {
       .spread { grid-template-columns: 1fr; gap: 2.25rem; }
       .book .spread figure { display: block; }

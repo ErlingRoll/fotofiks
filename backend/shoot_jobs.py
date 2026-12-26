@@ -12,7 +12,7 @@ from starlette.concurrency import run_in_threadpool as local
 from starlette.exceptions import HTTPException
 from starlette.responses import JSONResponse
 
-from . import navi, navi_style, project_edits, project_media, shoot
+from . import album_critic, navi, navi_style, project_edits, project_media, shoot
 from .capture import capture_key
 from .navi_progress import Journal
 
@@ -36,6 +36,11 @@ class Job:
     saved: int = 0
     brief: str = ""
     maximum: int | None = None
+    language: str | None = None
+    places: bool = False
+    located: int = 0
+    refine: bool = False
+    reference: str | None = None
     _journal: Journal | None = None
 
     def save(self):
@@ -145,6 +150,8 @@ def stage(job, cache, result, brief, count):
     record = {"id": job.id, "name": design["title"], "review": review,
               "direction": design["message"], "brief": brief or design["message"][:400],
               "selected": len(selected), "captures": count, "skipped": job.skipped}
+    if job.places:
+        record["located"] = job.located
     directory = cache / job.id
     directory.mkdir()
     picked = [frames[int(item["id"])] for item in selected]
@@ -182,11 +189,35 @@ async def run(job, library, host, groups, brief, maximum):
                 brief = brief or prefs["direction"]
             if prefs["learning"]:
                 style["choices"] = prefs["lessons"][:6]
+            if job.language:
+                # Bound the optional history without cutting the brief or instructions.
+                while style.get("choices") and len(shoot.compact(style)) > 1800:
+                    style["choices"].pop()
             chat = navi.ProjectChat(host, project, job._journal)
             director = shoot.Director(job, chat, brief, min(maximum or len(captures), len(captures)), style)
-            result = await director.direct(captures)
+            count = len(captures)
+            if job.language:
+                alternatives = []
+                if job.reference:
+                    ref = project_edits.project_directory(projects, job.reference)
+                    expected = job._journal.inputs(host)["reference"]
+                    other = cache / "reference"
+                    other.mkdir()
+                    extra = await local(project_sources, ref, expected, other)
+                    original = [f for pair in captures for f in pair]
+                    known = {f.source["id"] for f in original}
+                    for pair in extra:
+                        if not any(f.source["id"] in known for f in pair):
+                            f = pair[0]
+                            count += 1
+                            f.number, f.capture = len(original) + len(alternatives) + 1, count
+                            alternatives.append(f)
+                result = await album_critic.make(director, captures, library, alternatives)
+            else:
+                # Resume old jobs using their original prompts and receipt keys.
+                result = await director.direct(captures)
             job.progress("Saving reviewed project", 0, 1)
-            record, directory = await local(stage, job, cache, result, brief, len(captures))
+            record, directory = await local(stage, job, cache, result, brief, count)
             job.check()
             # Only a fully approved project becomes visible. No existing project is modified.
             directory.rename(projects / job.id)
@@ -262,8 +293,22 @@ async def endpoint(request, library):
         raise HTTPException(400, "Select a shoot and leave the limit blank or enter a positive whole number.")
     brief = project_media.read_text(body, "brief", 400) if "brief" in body else ""
     host = navi.configured_host()
-    job = Job(total=len(groups), sourceProjectId=project_id, brief=brief, maximum=maximum)
-    job._journal = Journal.start(album_journal(library, project_id), job, host, {"groups": groups})
+    language = body.get("language")
+    places, refine, reference = body.get("places", False), body.get("refine", False), body.get("reference")
+    if (language not in (None, "nb", "en") or type(places) is not bool or type(refine) is not bool
+            or (refine and not project_id) or ((refine or places) and not language)):
+        raise HTTPException(400, "Choose a supported album language and source.")
+    inputs = {"groups": groups}
+    if reference is not None:
+        if not refine or not isinstance(reference, str) or reference == project_id:
+            raise HTTPException(400, "Choose a different project for alternatives.")
+        ref = project_edits.project_directory(library / ".projects", reference)
+        inputs["reference"] = [i for i in project_media.list_items(ref) if i["kind"] == "image"]
+        if not inputs["reference"]:
+            raise HTTPException(400, "The comparison project has no photos.")
+    job = Job(total=len(groups), sourceProjectId=project_id, brief=brief, maximum=maximum,
+              language=language, places=places, refine=refine, reference=reference)
+    job._journal = Journal.start(album_journal(library, project_id), job, host, inputs)
     active = job
     active.task = asyncio.create_task(run(active, library, host, groups, brief, maximum))
     return JSONResponse(active.report(), status_code=202, headers=NO_CACHE)

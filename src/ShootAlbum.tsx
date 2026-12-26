@@ -2,7 +2,7 @@ import { useEffect, useId, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
 import { LuBookOpen, LuCircleCheck, LuLoaderCircle, LuSparkles, LuX } from 'react-icons/lu'
 import { readResponse, type LibraryItem } from './media'
-import type { Project } from './projects'
+import { listProjects, type Project } from './projects'
 import type { ProjectItem } from './projectMedia'
 import './navi.css'
 
@@ -12,6 +12,10 @@ interface Status {
   id: string
   brief: string
   maximum: number | null
+  language?: string
+  reference?: string
+  refine?: boolean
+  places?: boolean
   saved: number
   state: 'paused' | 'running' | 'failed' | 'ready' | 'cancelled'
   stage: string
@@ -44,6 +48,21 @@ export default function ShootAlbum(props: Source & {
   const excess = length - BRIEF_LIMIT
   const briefError = excess > 0 ? `Remove ${excess} character${excess === 1 ? '' : 's'}.`
     : /[\p{Cc}\p{Cs}]/u.test(cleanBrief.replaceAll('\n', '')) ? 'Remove tabs or other control characters.' : ''
+  const [language, setLanguage] = useState('nb')
+  const [places, setPlaces] = useState(false)
+  const [refine, setRefine] = useState(!!project?.review)
+  const [reference, setReference] = useState('')
+  const [projects, setProjects] = useState<Project[]>([])
+  useEffect(() => {
+    if (!project || !open || !refine) return
+    const controller = new AbortController()
+    listProjects(controller.signal).then(all => {
+      if (!controller.signal.aborted) setProjects(all.filter(entry => entry.id !== project.id))
+    }).catch(() => {
+      if (!controller.signal.aborted) setSubmitError('Could not load comparison projects.')
+    })
+    return () => controller.abort()
+  }, [project, open, refine])
   const [maximum, setMaximum] = useState('')
   const [status, setStatus] = useState<Status | null>(null)
   const [dismissed, setDismissed] = useState('')
@@ -91,6 +110,8 @@ export default function ShootAlbum(props: Source & {
       const response = await fetch(endpoint, {
         method: cancel ? 'DELETE' : 'POST', headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify(cancel ? { id: status?.id } : resume ? { resume: status?.id, projectId: project?.id } : {
+          language, places, refine: !!project && refine,
+          reference: project && refine && reference ? reference : null,
           brief: cleanBrief, maximum: maximum ? Number(maximum) : null,
           ...(project ? { projectId: project.id, items: copies }
             : { groups: photos.map(photo => photo.versions.map(file => file.id)) }),
@@ -131,6 +152,7 @@ export default function ShootAlbum(props: Source & {
       {result ? <>
         <div className="shoot-review">
           <strong>Navi’s final review</strong> {result.review}
+          {result.located !== undefined && <p>Location data available for {result.located} source photos.</p>}
           {!!result.skipped && <p>{result.skipped} files could not be read.</p>}
         </div>
         {open && <iframe title="Reviewed album" sandbox="allow-scripts" src={`/api/projects/${result.id}/album/preview`} />}
@@ -176,14 +198,38 @@ export default function ShootAlbum(props: Source & {
               onChange={e => { setBrief(e.target.value); setSubmitError('') }} />
             <div id={briefId + '-error'} className="navi-error mt-2 text-sm empty:hidden" role="status">{briefError}</div>
           </div>
+          <label className="shoot-limit">Album language
+            <select className="field" disabled={saving} value={language} onChange={e => setLanguage(e.target.value)}>
+              <option value="nb">Norsk bokmål</option>
+              <option value="en">English</option>
+            </select>
+          </label>
           <label className="shoot-limit">Maximum photos
             <input className="field" type="number" min={1} placeholder="Unlimited" value={maximum} disabled={saving}
               onChange={e => { setMaximum(e.target.value); setSubmitError('') }} />
           </label>
-          <p>{project
-            ? 'Navi starts with your saved edits, selects and develops photos, then reviews the album before saving it as a new project. This project stays unchanged.'
-            : 'Navi will compare shots, develop the keepers, design the book and review it before saving a new project. Originals stay in your library.'}</p>
-          <p className="navi-hint">This sends previews and detail crops, including faces, to a dedicated project chat in several rounds. {project && 'Saved settings, titles, captions and project direction are included. '}She can use her memory and your style settings. Large shoots can take a while.</p>
+          {project && <div>
+            <label className="flex items-center gap-2">
+              <input type="checkbox" checked={refine} disabled={saving} onChange={e => setRefine(e.target.checked)} />
+              Refine the existing album
+            </label>
+            {refine && <label className="shoot-limit mt-2">Compare with
+              <select className="field" value={reference} disabled={saving} onChange={e => setReference(e.target.value)}>
+                <option value="">This project only</option>
+                {projects.map(entry => <option key={entry.id} value={entry.id}>{entry.name}</option>)}
+              </select>
+            </label>}
+            {refine && reference && <p className="navi-hint mt-2">Photos from both projects can be sent to Navi and included in the new edition.</p>}
+          </div>}
+          <div>
+            <label className="flex items-center gap-2">
+              <input type="checkbox" checked={places} disabled={saving} onChange={e => setPlaces(e.target.checked)} />
+              Use photo locations for captions
+            </label>
+            <p className="navi-hint mt-1">Share camera dates and approximate areas from map pins or GPS, rounded to 0.1°. Add trip notes in the story above.</p>
+          </div>
+          <p>Navi selects and edits photos, writes occasional captions and checks the finished book. She saves a new project and keeps the originals unchanged.</p>
+          <p className="navi-hint">Previews and detail crops, including faces, go to a dedicated project chat. {project && 'Saved edits, text and project direction are included. '}Navi can use her memory and your style settings.</p>
         </div>
       )}
       {submitError && <div className="navi-error px-5 pb-2" role="alert">{submitError}</div>}
@@ -202,6 +248,10 @@ export default function ShootAlbum(props: Source & {
           <button type="button" className="button button-secondary" disabled={saving} onClick={() => {
             setDismissed(status.id)
             setBrief(status.brief)
+            setLanguage(status.language || 'nb')
+            setPlaces(!!status.places)
+            setReference(status.reference || '')
+            setRefine(!!status.refine)
             setMaximum(status.maximum?.toString() ?? '')
           }}>Start over</button>
           <button type="button" className="button button-primary" disabled={saving}

@@ -12,6 +12,7 @@ from zipfile import ZipFile
 from PIL import Image, ImageChops
 from starlette.exceptions import HTTPException
 
+from backend import album_critic, organization
 from backend import (album_export, develop, navi, navi_plan, navi_style, project_edits, project_media,
                      shoot, shoot_jobs, shoot_proof)
 
@@ -71,6 +72,86 @@ class ShootTest(unittest.TestCase):
             sources.append((project_edits.read_record(folder / "item.json"), folder / "original.jpg"))
         project_media.add_items(project, sources)
         return project
+
+    def test_new_edition_pins_alternatives_and_reproofs_before_saving(self):
+        source = self.project_with_copies()
+        self.groups.append([self.source(4)])
+        other = self.project_with_copies()
+        before = project_media.list_items(source)
+        organization.update_locations(self.library, self.groups[0], {"lat": 60.12345, "lng": 5.23456})
+        data = dict(projectId=source.name, items=before, language="nb", refine=True,
+                    places=True, reference=other.name)
+        selection = dict(design([1, 4, 3]), title="Hav og skog", cover=3,
+                         edits={"4": {"caption": "Inn mellom trærne.", "adjustments": {"zoom": 17}}})
+        selection["spreads"][0].update(layout="details", chapter="Kysten")
+        replies = [selection, APPROVE, {"approved": False, "message": "Løft skyggene.",
+                   "edits": {"1": {"adjustments": {"shadows": 12}}}}, APPROVE, APPROVE]
+
+        async def reply(chat, data, job):
+            self.assertEqual(chat.project, source)
+            self.assertEqual(len(list(self.projects.glob("*/project.json"))), 2)
+            self.assertNotIn("private-", data["prompt"])
+            self.assertNotIn("60.12345", data["prompt"])
+            self.assertIn("Bokmål", data["prompt"])
+            self.prompts.append(data["prompt"])
+            return json.dumps(replies.pop(0))
+
+        async def run():
+            await shoot_jobs.endpoint(AsyncMock(method="POST"), self.library)
+            await shoot_jobs.active.task
+            return shoot_jobs.active
+
+        with (patch.object(shoot_jobs, "active", None), patch.object(navi, "configured_host", return_value="test"),
+              patch.object(project_edits, "read_payload", return_value=data), patch.object(navi, "saved_reply", reply)):
+            job = asyncio.run(run())
+        self.assertEqual(job.state, "ready", job.error)
+        self.assertIn('"pin":[60.1,5.2]', self.prompts[0])
+        self.assertEqual(job.project["located"], 1)
+        self.assertIn("optional alternatives [4]", self.prompts[0])
+        self.assertEqual(sum("Independent book critic." in p for p in self.prompts), 2)
+        self.assertEqual(project_media.list_items(source), before)
+        project = self.projects / job.id
+        items = project_media.list_items(project)
+        self.assertEqual(items[0]["adjustments"]["shadows"], 12)
+        self.assertEqual(items[1]["adjustments"]["zoom"], 17)
+        html = album_export.album_preview(project).body.decode()
+        for part in ('lang="nb"', '3 bilder', 'Inn mellom trærne.', 'spread-3 details', 'width="640"', 'Neste bilde'):
+            self.assertIn(part, html)
+        with project_media.snapshot(project) as (snapshot, cover):
+            album_export.write_archive(project, job.project["name"], snapshot, cover,
+                                       album_export.ExportJob("test", project, "full"))
+        with ZipFile(project / "album.zip") as archive:
+            self.assertIn(b'lang="nb"', archive.read("index.html"))
+            self.assertTrue(archive.read("book.pdf").startswith(b"%PDF"))
+
+    def test_library_edition_uses_native_review_and_respects_small_limit(self):
+        self.job.language = "en"
+        self.run_job([{"keep": [1, 2, 3]}, design([2, 1]), APPROVE, APPROVE])
+        self.assertEqual(self.job.state, "ready", self.job.error)
+        self.assertIn("Technical review.", self.prompts[-2])
+        self.assertEqual(self.job.project["selected"], 2)
+
+    def test_rejected_pair_can_only_be_reconsidered_once_across_batches(self):
+        primary = [shoot.Frame(n, n, {}, Path(), Path(), metrics={}) for n in range(1, 12)]
+        extras = [shoot.Frame(n, 12, {}, Path(), Path(), metrics={}) for n in (12, 13)]
+        parts = list(album_critic.candidates(primary, primary + extras))
+        self.assertEqual(len(parts), 2)
+        self.assertEqual([f.capture for _, choices in parts for f in choices], [12])
+
+    def test_edition_privacy_and_critic_scope(self):
+        frames = [pair[0] for pair in shoot_jobs.sources(self.library, self.groups, self.library)]
+        with patch.object(album_critic, "camera_context", side_effect=AssertionError):
+            self.assertEqual(album_critic.context(self.library, frames, False), {1: {}, 2: {}, 3: {}})
+        with patch.object(album_critic, "camera_context", return_value=("2026:01:04", {"lat": 35.112, "lng": -5.26})):
+            self.assertEqual(album_critic.context(self.library, frames, True)[1]["cameraGPS"], [35.1, -5.3])
+        for bad in ({"drop": [1]}, {"cover": 8}, {"edits": {"4": {}}}, {"approved": True, "drop": [2]}):
+            with self.assertRaises(ValueError):
+                album_critic.critique({"approved": False, "message": "Reason", **bad},
+                                      [{"id": "1"}, {"id": "2"}], {"cover": 1}, shoot.numbered(frames))
+        plan = design([1, 2])
+        plan["spreads"][0]["layout"] = "details"
+        with self.assertRaises(ValueError):
+            shoot.design_for(plan, shoot.numbered(frames), 2)
 
     def test_project_job_starts_from_saved_copies_and_leaves_source_untouched(self):
         project = self.project_with_copies()

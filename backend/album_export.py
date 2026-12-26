@@ -13,6 +13,7 @@ from time import monotonic
 from uuid import uuid4
 from zipfile import ZipFile
 
+from PIL import Image
 from anyio import CancelScope
 from starlette.concurrency import run_in_threadpool
 from starlette.exceptions import HTTPException
@@ -46,7 +47,23 @@ def caption(item: dict) -> str:
     return f"<figcaption>{title}{description}</figcaption>" if title or description else ""
 
 
-def figure(item: dict, source: str, poster: str | None = None) -> str:
+def dimensions(item, source, *, rendered=False):
+    if item["kind"] != "image":
+        return ""
+    try:
+        with Image.open(project_media.photo_preview_source(source)) as photo:
+            w, h = photo.size
+            if not rendered:
+                settings = item["adjustments"]
+                if (photo.getexif().get(274, 1) in (5, 6, 7, 8)) != bool(settings["rotation"] % 180):
+                    w, h = h, w
+                w, h = project_edits.CROP_RATIOS[settings["crop"]] or (w, h)
+        return f' width="{w}" height="{h}"'
+    except (OSError, ValueError, SyntaxError, Image.DecompressionBombError):
+        return ""
+
+
+def figure(item: dict, source: str, poster: str | None = None, size="") -> str:
     url = escape(source, quote=True)
     label = item["title"] or item["name"]
     overlay_text = (item.get("overlay") or {}).get("text")
@@ -60,9 +77,10 @@ def figure(item: dict, source: str, poster: str | None = None) -> str:
             "Your browser could not play this video.</video>"
         )
     else:
+        action = f"Vis {label} i fullskjerm" if item.get("language") == "nb" else f"View {label} full screen"
         media = (
-            f'<a class="album-photo" href="{url}" data-album-photo aria-label="View {label} full screen">'
-            f'<img src="{url}" alt="{label}" loading="lazy" decoding="async"></a>'
+            f'<a class="album-photo" href="{url}" data-album-photo aria-label="{action}">'
+            f'<img src="{url}" alt="{label}"{size} loading="lazy" decoding="async"></a>'
         )
     style = item["style"] if item["style"] in STYLES else "classic"
     # Keep the project item's identity across edits, reordering and export qualities.
@@ -72,6 +90,7 @@ def figure(item: dict, source: str, poster: str | None = None) -> str:
 
 def gallery(title: str, figures: list[str], cover_url: str | None = None, *, items: list[dict]) -> str:
     design = album_book.theme(items)
+    nb = any(i.get("language") == "nb" for i in items)
     classes = ""
     if design:
         palette, typography = design
@@ -81,6 +100,8 @@ def gallery(title: str, figures: list[str], cover_url: str | None = None, *, ite
         noun = "photo" if count == 1 else "photos"
         if any(item["kind"] == "video" for item in items):
             noun = "items"
+        if nb:
+            noun = {"items": "elementer", "photo": "bilde", "photos": "bilder"}[noun]
         summary = f'<p>{count} {noun}</p>'
         blocks = []
         chapter = 0
@@ -90,7 +111,9 @@ def gallery(title: str, figures: list[str], cover_url: str | None = None, *, ite
                 chapter += 1
                 blocks.append(f'<h2 class="chapter"><span>{chapter:02}</span>{escape(heading)}</h2>')
             end = offset + len(group)
-            blocks.append(f'<div class="spread spread-{len(group)}">' + "".join(figures[offset:end]) + "</div>")
+            layout = group[0].get("layout")
+            modifier = f" {layout}" if layout in ("panorama", "opener", "feature", "details") and len(group) == album_book.SIZES[layout] else ""
+            blocks.append(f'<div class="spread spread-{len(group)}{modifier}">' + "".join(figures[offset:end]) + "</div>")
             offset = end
         body = "".join(blocks)
     elif figures:
@@ -103,9 +126,18 @@ def gallery(title: str, figures: list[str], cover_url: str | None = None, *, ite
     cover = ''
     if cover_url:
         url = escape(cover_url, quote=True)
+        action = "Vis forsidebildet i fullskjerm" if nb else "View cover photo full screen"
         cover = (f'<div class="album-cover"><a class="album-photo" href="{url}" data-cover-photo '
-                 f'aria-label="View cover photo full screen"><img src="{url}" alt=""></a></div>')
-    return TEMPLATE.substitute(classes=classes, title=escape(title), summary=summary, cover=cover, gallery=body, viewer=VIEWER_SCRIPT)
+                 f'aria-label="{action}"><img src="{url}" alt=""></a></div>')
+    template = TEMPLATE
+    if nb:
+        source = TEMPLATE.template
+        for original, translation in (('lang="en"', 'lang="nb"'), ("Full-screen photo viewer", "Bildevisning"),
+                                      ("Previous photo", "Forrige bilde"), ("Next photo", "Neste bilde"),
+                                      ("This photo could not be loaded.", "Kunne ikke laste bildet."), (">Close<", ">Lukk<")):
+            source = source.replace(original, translation)
+        template = Template(source)
+    return template.substitute(classes=classes, title=escape(title), summary=summary, cover=cover, gallery=body, viewer=VIEWER_SCRIPT)
 
 
 def project_name(project: Path) -> str:
@@ -116,7 +148,8 @@ def album_preview(project: Path) -> HTMLResponse:
     base = f"/api/projects/{project.name}/album/assets"
     items, cover_id = project_media.album_contents(project)
     figures = [
-        figure(item, f"{base}/{item['id']}", item.get("thumbnailUrl"))
+        figure(item, f"{base}/{item['id']}", item.get("thumbnailUrl"),
+               dimensions(item, project_media.original_path(project, item)))
         for item in items
     ]
     return HTMLResponse(gallery(project_name(project), figures, f'{base}/{cover_id}' if cover_id else None, items=items),
@@ -206,8 +239,9 @@ def archive_media(archive: ZipFile, folder: Path, item: dict, source: Path, inde
         target = project_edits.write_photo(source, folder / 'render', item, preview=preview)
         url = basename + target.suffix
     archive.write(target, url)
+    size = dimensions(item, target, rendered=True)
     target.unlink()
-    return figure(item, url, poster_url), url
+    return figure(item, url, poster_url, size), url
 
 
 def write_archive(

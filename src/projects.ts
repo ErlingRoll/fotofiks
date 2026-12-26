@@ -8,6 +8,7 @@ export interface Project {
   selected?: number
   captures?: number
   skipped?: number
+  located?: number
 }
 
 export interface ImageEdit {

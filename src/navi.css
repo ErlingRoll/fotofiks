@@ -152,6 +152,8 @@
 .shoot-limit { display: flex; justify-content: space-between; align-items: center; }
 .navi-brief { display: inline-flex; align-items: center; min-height: 32px; color: var(--color-accent); cursor: pointer; }
 .navi-brief:focus-within { outline: 2px solid currentColor; outline-offset: 2px; }
+.shoot-limit select { min-width: 0; max-width: 60%; padding: 7px 10px; text-overflow: ellipsis; }
+.shoot-dialog input[type="checkbox"] { accent-color: var(--color-accent); }
 .shoot-limit input { width: 122px; padding: 7px 12px; }
 .shoot-dialog progress { width: 100%; accent-color: var(--color-accent); }
 .shoot-dialog.shoot-ready { width: min(1120px, calc(100% - 24px)); height: 92dvh; }

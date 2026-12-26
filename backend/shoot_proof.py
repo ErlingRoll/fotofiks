@@ -66,6 +66,12 @@ def inspect(image: Image.Image, frame: Frame, label: str) -> dict:
     horizontal, vertical = (cv2.Sobel(gray, cv2.CV_32F, dx, 1-dx).var() for dx in (0, 1))
     # Texture and directional subjects can mimic defocus or camera shake.
     flags = []
+    corners = np.asarray(reduced.convert("L").resize((48, 48)))
+    if sum(float(c.mean()) < 12 for c in (corners[:3, :3], corners[-3:, :3],
+                                          corners[:3, -3:], corners[-3:, -3:])) >= 2:
+        flags.append("black corners?")
+    if count and gray.mean() < 78:
+        flags.append("face in shadow?")
     if edges < 35:
         flags.append("soft?")
     if max(horizontal, vertical) > 6 * (1 + min(horizontal, vertical)):
@@ -90,11 +96,15 @@ def starting_image(frame: Frame, *, detail: bool = False) -> Image.Image:
     return project_edits.load_image(frame.path if detail else project_media.photo_preview_source(frame.path))
 
 
-def analyze(frame: Frame):
-    with starting_image(frame) as image:
+def fingerprint(image):
+    small = np.asarray(image.convert("L").resize((9, 8)))
+    return int.from_bytes(np.packbits(small[:, 1:] > small[:, :-1]).tobytes())
+
+
+def analyze(frame: Frame, *, native=False):
+    with starting_image(frame, detail=native) as image:
         frame.metrics = inspect(image, frame, "before")
-        small = np.asarray(image.convert("L").resize((9, 8)))
-        frame.fingerprint = int.from_bytes(np.packbits(small[:, 1:] > small[:, :-1]).tobytes())
+        frame.fingerprint = fingerprint(image)
     return frame
 
 

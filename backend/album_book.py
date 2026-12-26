@@ -12,7 +12,7 @@ PALETTES = {
     "sand": ("#f1e5d5", "#422e23", "#77523e"),
     "ink": ("#15191c", "#f2f1e8", "#b5bdbf"),
 }
-SIZES = {"hero": 1, "pair": 2, "trio": 3}
+SIZES = {"hero": 1, "pair": 2, "trio": 3, "panorama": 1, "opener": 1, "feature": 2, "details": 3}
 FONT = Path(__file__).with_name("fonts") / "Nunito.ttf"
 # Landscape A4 in points.
 WIDTH, HEIGHT = 297 * 72 / 25.4, 210 * 72 / 25.4
@@ -53,6 +53,24 @@ def pages(items: list[dict], cover_id: str | None):
 def frames(group: list[dict], is_cover: bool, bottom: float):
     """Yield top-left coordinates. Contain the entire edited photograph in each frame."""
     top = 108 if is_cover or group[0].get("chapter") else MARGIN
+    layout = group[0].get("layout")
+    if not is_cover and len(group) == SIZES.get(layout):
+        if layout == "panorama":
+            yield group[0], 12, top, WIDTH - 24, bottom - top
+            return
+        if layout == "opener":
+            yield group[0], 2 * MARGIN, top + 24, WIDTH - 4 * MARGIN, bottom - top - 48
+            return
+        if layout in ("feature", "details"):
+            available = WIDTH - 2 * MARGIN - GAP
+            main = available * .65
+            yield group[0], MARGIN, top, main, bottom - top
+            # Leave the same caption band under both stacked details.
+            height = (HEIGHT - top - GAP) / (len(group) - 1) - (HEIGHT - bottom)
+            for index, item in enumerate(group[1:]):
+                y = top + index * (height + HEIGHT - bottom + GAP)
+                yield item, MARGIN + main + GAP, y, available - main, height
+            return
     width = (WIDTH - MARGIN * 2 - GAP * (len(group) - 1)) / len(group)
     for column, item in enumerate(group):
         yield item, MARGIN + column * (width + GAP), top, width, bottom - top
@@ -179,8 +197,8 @@ def write_pdf(archive: ZipFile, target: Path, title: str, items: list[dict], cov
         heading = title if cover else group[0].get("chapter", "")
         if heading:
             line(heading, WIDTH / 2, 71, WIDTH - MARGIN * 2, 35 if cover else 26, centered=True, heading=True)
-        column = (WIDTH - 2 * MARGIN - GAP * (len(group) - 1)) / len(group)
-        notes = [wrap(item.get("caption", ""), column) if not cover else [] for item in group]
+        notes = [wrap(item.get("caption", ""), w) if not cover else []
+                 for item, _, _, w, _ in frames(group, cover, HEIGHT)]
         extra = max(map(len, notes))
         # Long descriptions continue on their own pages instead of shrinking the photographs.
         has_titles = not cover and any(item.get("title") for item in group)

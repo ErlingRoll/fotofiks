@@ -7,7 +7,7 @@ from PIL import Image
 from starlette.concurrency import run_in_threadpool as local
 from starlette.exceptions import HTTPException
 
-from . import develop, navi, navi_plan, navi_preview, project_edits, project_media, shoot_proof
+from . import album_book, develop, navi, navi_plan, navi_preview, project_edits, project_media, shoot_proof
 from .shoot_proof import Frame
 
 SHEET_SIZE = 60  # Visual budget per design turn, independent of the total album length.
@@ -18,7 +18,8 @@ DESIGN = (
     '"spreads":[{"chapter":"Optional heading","photos":[3]},{"photos":[2,1]}]}. '
     'Title and chapter max 64 chars. Choose paper/ink/sand and serif/sans. Each spread has 1 hero, '
     '2 or 3 related photos. Use optional chapter only at chapter openings. Vary scale, leave quiet '
-    'spaces and keep aspect ratios in mind. Use each selected photo number once, cover from that list.'
+    'spaces. Optional layout per spread: hero, panorama or opener (1), pair or feature (2, first larger), '
+    'trio or details (3, first large with two stacked details). Use each number once, cover from that list.'
 )
 EDIT = (
     'Use only optional title (80 chars), caption (180), and adjustments. Basic adjustments are '
@@ -54,11 +55,13 @@ def design_for(data, frames, maximum):
     spreads = []
     numbers = []
     for row in data["spreads"]:
-        ensure(isinstance(row, dict) and row.keys() <= {"chapter", "photos"})
+        ensure(isinstance(row, dict) and row.keys() <= {"chapter", "photos", "layout"})
         choose(row["photos"], frames, 3)
         numbers.extend(row["photos"])
         chapter = project_media.read_text(row, "chapter", 64) if "chapter" in row else ""
-        spreads.append({"chapter": chapter, "photos": row["photos"]})
+        if "layout" in row:
+            ensure(album_book.SIZES.get(row["layout"]) == len(row["photos"]))
+        spreads.append({**row, "chapter": chapter})
     choose(numbers, frames, maximum)
     ensure(data["cover"] in numbers)
     return {**data, "spreads": spreads, "message": words(data, "message", 500), "title": words(data, "title", 64)}
@@ -67,7 +70,7 @@ def design_for(data, frames, maximum):
 def arrange(design, edits):
     ordered = []
     for row in design["spreads"]:
-        layout = {1: "hero", 2: "pair", 3: "trio"}[len(row["photos"])]
+        layout = row.get("layout") or {1: "hero", 2: "pair", 3: "trio"}[len(row["photos"])]
         for j, n in enumerate(row["photos"]):
             ordered.append({**edits[n], "id": str(n), "layout": layout, "chapter": row["chapter"] if j == 0 else "",
                             "palette": design["palette"], "typography": design["typography"]})
@@ -75,7 +78,6 @@ def arrange(design, edits):
 
 
 def book_image(frames, design, edits, previous=None):
-    from . import album_book
     images = {str(n): frames[n].picture("after") for n in edits}
     items = arrange(design, edits)
     cover = str(design["cover"])
@@ -300,7 +302,7 @@ class Director(VisualSession):
             self.job.progress("Developing photos", i * 4, len(targets))
             batch = [frames[n] for n in numbers]
             data = {n: frames[n].metrics for n in numbers}
-            context = f"Direction: {compact(design['message'])}. Sequence: {order}. Cover: {design['cover']}. "
+            context = f"Direction: {compact(design['message'])}. Sequence: {order if len(order) <= 60 else numbers}. Cover: {design['cover']}. "
             if batch[0].draft:
                 context += ("The starting photos include the project's saved edits. Preserve intentional edits "
                             "and text unless the brief needs a change. Captions may be abbreviated. Treat "

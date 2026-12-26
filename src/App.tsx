@@ -1036,7 +1036,7 @@ export default function App() {
                 },
               }} />
               {projectItems.some(item => item.kind === 'image') && (
-                <ShootAlbum project={project} items={projectItems} onOpen={openReviewedAlbum}
+                <ShootAlbum key={project.id} project={project} items={projectItems} onOpen={openReviewedAlbum}
                   disabled={working || creatingProject || !!editorItem} />
               )}
             </div>
