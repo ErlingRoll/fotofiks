@@ -183,7 +183,7 @@ async def run(job, library, host, groups, brief, maximum):
             if prefs["learning"]:
                 style["choices"] = prefs["lessons"][:6]
             chat = navi.ProjectChat(host, project, job._journal)
-            director = shoot.Director(job, chat, brief, min(maximum, len(captures)), style)
+            director = shoot.Director(job, chat, brief, min(maximum or len(captures), len(captures)), style)
             result = await director.direct(captures)
             job.progress("Saving reviewed project", 0, 1)
             record, directory = await local(stage, job, cache, result, brief, len(captures))
@@ -257,9 +257,9 @@ async def endpoint(request, library):
         groups = body.get("items")
     else:
         groups = body.get("groups")
-    maximum = body.get("maximum", 40)
-    if not isinstance(groups, list) or not groups or type(maximum) is not int or not 1 <= maximum <= shoot.MAX_BOOK:
-        raise HTTPException(400, "Select a shoot and a limit between 1 and 60 photos.")
+    maximum = body.get("maximum")
+    if not isinstance(groups, list) or not groups or (maximum is not None and (type(maximum) is not int or maximum < 1)):
+        raise HTTPException(400, "Select a shoot and leave the limit blank or enter a positive whole number.")
     brief = project_media.read_text(body, "brief", 400) if "brief" in body else ""
     host = navi.configured_host()
     job = Job(total=len(groups), sourceProjectId=project_id, brief=brief, maximum=maximum)

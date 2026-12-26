@@ -10,7 +10,7 @@ from starlette.exceptions import HTTPException
 from . import develop, navi, navi_plan, navi_preview, project_edits, project_media, shoot_proof
 from .shoot_proof import Frame
 
-MAX_BOOK = 60
+SHEET_SIZE = 60  # Visual budget per design turn, independent of the total album length.
 BATCH = 12
 REVISIONS = 2
 DESIGN = (
@@ -74,10 +74,21 @@ def arrange(design, edits):
     return ordered
 
 
-def book_image(frames, design, edits):
+def book_image(frames, design, edits, previous=None):
     from . import album_book
     images = {str(n): frames[n].picture("after") for n in edits}
-    with album_book.proof(design["title"], arrange(design, edits), str(design["cover"]), images) as proof:
+    items = arrange(design, edits)
+    cover = str(design["cover"])
+    if previous:
+        # Earlier spreads are immutable. Include the actual cover and the previous
+        # closing spread for visual continuity without growing the proof unboundedly.
+        closing, cover_item, earlier = previous
+        cover = cover_item["id"]
+        items = closing + items
+        images.update(earlier)
+    else:
+        cover_item = None
+    with album_book.proof(design["title"], items, cover, images, cover_item=cover_item) as proof:
         proof.thumbnail((2400, 2400))
         return {"name": "book.jpg", "data": navi_preview.jpeg(proof.convert("RGB"))}
 
@@ -217,12 +228,13 @@ class Director(VisualSession):
             if batch:
                 cap = min(len(group), max(3, ceil(len(group) * self.maximum * 2 / total)))
                 candidates.extend(await self.select(batch, cap))
-        # Compare finalists across batch boundaries until they fit a single art direction sheet.
-        while len(candidates) > MAX_BOOK:
+        # Compare finalists across batch boundaries only when the user requested a smaller book.
+        pool_size = max(SHEET_SIZE, self.maximum)
+        while len(candidates) > pool_size:
             finalists = []
             size = len(candidates)
             # Distribute the target across all rounds without forcing an undersized book.
-            target = max(MAX_BOOK, ceil(size / 2))
+            target = max(pool_size, ceil(size / 2))
             for i, batch in enumerate(chunks(candidates, 24)):
                 offset = i * 24
                 self.job.progress("Comparing finalists", offset, size)
@@ -287,15 +299,53 @@ class Director(VisualSession):
 
     async def direct(self, groups):
         frames = await self.shortlist(groups)
-        self.job.progress("Designing the book", 0, len(frames))
-        design = await self.ask("Art direction", DESIGN + " Select the best subset from this complete shortlist. "
+        candidates = list(frames.values())
+        count = ceil(len(candidates) / SHEET_SIZE)
+        ordered = []
+        book = previous = None
+        prefix = self.prefix
+        for i in range(count):
+            # Balance sections to avoid a compulsory one-photo tail.
+            start, end = i * len(frames) // count, (i + 1) * len(frames) // count
+            section = numbered(candidates[start:end])
+            limit = min(len(section), self.maximum - len(ordered))
+            self.job.progress("Designing the book", start, len(frames))
+            self.prefix = prefix
+            if count > 1:
+                self.prefix += (f"Section {i+1} of {count} in one continuous book. Up to {limit} photos here. "
+                                "Reserve the opening for section 1 and the ending for the last section. ")
+            if book:
+                self.prefix += (f"Continue this fixed direction: {compact(book)}. "
+                                "Supply a local cover number for the schema only. In the finished proof "
+                                "the book cover and previous closing spread are fixed references. "
+                                "Check the transition and revise only the current section. ")
+            design, items, review = await self.section(section, limit, book, previous)
+            if not book:
+                book = {k: v for k, v in design.items() if k != "spreads"}
+                cover_item = next(item for item in items if item["id"] == str(book["cover"]))
+            ordered.extend(items)
+            closing = items[-len(design["spreads"][-1]["photos"]):]
+            previous = (closing, cover_item, {item["id"]: frames[int(item["id"])].picture("after")
+                                              for item in [cover_item, *closing]})
+        if count > 1:
+            review = f"All {count} sections reviewed. Final section: {review}"
+        return book, ordered, frames, review
+
+    async def section(self, frames, limit, book, previous):
+        def validate(data, available):
+            design = design_for(data, available, limit)
+            if book:
+                design.update(book, cover=design["cover"])
+            return design
+
+        design = await self.ask("Art direction", DESIGN + " Select the best subset from this shortlist. "
             "Remove repetition across batches. Include a color and editing brief in message. "
             f"Photo numbers: {list(frames)}.", await local(shoot_proof.sheet, list(frames.values()), "design"),
-            lambda data: design_for(data, frames, self.maximum))
+            lambda data: validate(data, frames))
         edits = await self.develop(frames, design)
         for attempt in range(REVISIONS + 1):
             self.job.progress("Reviewing the finished album", attempt + 1, REVISIONS + 1)
-            proof = await local(book_image, frames, design, edits)
+            proof = await local(book_image, frames, design, edits, previous)
             def check(result):
                 message = words(result, "message", 600)
                 if result.get("approved") is True:
@@ -306,7 +356,7 @@ class Director(VisualSession):
                     corrections = parse_edits(result, [frames[n] for n in edits], edits, review=True)
                     return message, design, corrections
                 ensure(result.keys() == {"approved", "message", "design"})
-                return message, design_for(result["design"], {n: frames[n] for n in edits}, self.maximum), None
+                return message, validate(result["design"], {n: frames[n] for n in edits}), None
 
             message, revised, changes = await self.ask("Final album review",
                 "Take a fresh editorial pass over this rendered book. Inspect cover, repetition, narrative, "
@@ -318,7 +368,7 @@ class Director(VisualSession):
                 " No new shots. Schema for design: " + DESIGN +
                 f" Current design: {compact(design)}", proof, check)
             if revised is None:
-                return design, arrange(design, edits), frames, message
+                return design, arrange(design, edits), message
             if attempt == REVISIONS:
                 break
             design = revised

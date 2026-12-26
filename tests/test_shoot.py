@@ -281,6 +281,60 @@ class ShootTest(unittest.TestCase):
         self.assertEqual([n for batch in sheets[:84] for n in batch], list(range(1, 1001)))
         self.assertEqual(len(frames), 60)
 
+    def test_unlimited_book_reviews_all_sections_before_publication(self):
+        director = shoot.Director(self.job, "test", "", 151, {})
+        frames = {n: shoot.Frame(n, n, {}, Path(), self.library) for n in range(1, 152)}
+        for frame in frames.values():
+            Image.new("RGB", (40, 30)).save(frame.picture("after"))
+        sections = []
+        proofs = []
+
+        async def reply(host, data, request):
+            self.assertLess(len(data["prompt"]), 15500)
+            if "Art direction." in data["prompt"]:
+                numbers = json.loads(re.search(r"Photo numbers: (\[.*?\])", data["prompt"])[1])
+                sections.append(numbers)
+                proposal = design(*[[n] for n in numbers])
+                if len(sections) > 1:
+                    proposal.update(title="Drift", palette="ink")
+                return json.dumps(proposal)
+            self.assertIn("Final album review.", data["prompt"])
+            self.assertEqual(data["image"]["name"], "book.jpg")
+            proofs.append(data["image"])
+            return json.dumps(APPROVE)
+
+        async def develop(available, plan):
+            return {n: {"kind": "image"} for row in plan["spreads"] for n in row["photos"]}
+
+        with (patch.object(director, "shortlist", return_value=frames),
+              patch.object(director, "develop", develop),
+              patch.object(shoot_proof, "sheet", return_value={}),
+              patch.object(navi, "saved_reply", reply)):
+            book, items, _, review = asyncio.run(director.direct([]))
+        self.assertEqual(len(proofs), 3)
+        self.assertIn("3 sections", review)
+        self.assertEqual(book["title"], "Summer")
+        self.assertEqual(book["cover"], 1)
+        self.assertEqual({item["palette"] for item in items}, {"sand"})
+        self.assertEqual([int(item["id"]) for item in items], list(frames))
+
+    def test_optional_album_limit(self):
+        async def start(**options):
+            request = AsyncMock(method="POST", headers={"content-type": "application/json"})
+            request.json.return_value = dict(groups=self.groups, **options)
+            with (patch.object(shoot_jobs, "active", None), patch.object(shoot_jobs, "run"),
+                  patch.object(navi, "configured_host", return_value="test")):
+                result = await shoot_jobs.endpoint(request, self.library)
+                await shoot_jobs.active.task
+                self.assertEqual(json.loads(result.body)["maximum"], options.get("maximum"))
+
+        asyncio.run(start())
+        for limit in (None, 1, 61, 10000):
+            asyncio.run(start(maximum=limit))
+        for invalid in (0, -1, 1.5, "151", True):
+            with self.assertRaises(HTTPException):
+                asyncio.run(start(maximum=invalid))
+
     def test_pairing_rejects_both_versions_and_unknown_or_duplicate_picks(self):
         self.groups[0].append(self.source(4, ".arw"))
         frames = shoot.numbered([f for group in shoot_jobs.sources(self.library, self.groups, self.library) for f in group])

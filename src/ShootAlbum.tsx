@@ -9,7 +9,7 @@ import './navi.css'
 interface Status {
   id: string
   brief: string
-  maximum: number
+  maximum: number | null
   saved: number
   state: 'paused' | 'running' | 'failed' | 'ready' | 'cancelled'
   stage: string
@@ -35,7 +35,7 @@ export default function ShootAlbum(props: Source & {
   const dialog = useRef<HTMLDialogElement>(null)
   const [open, setOpen] = useState(false)
   const [brief, setBrief] = useState('')
-  const [maximum, setMaximum] = useState('40')
+  const [maximum, setMaximum] = useState('')
   const [status, setStatus] = useState<Status | null>(null)
   const [dismissed, setDismissed] = useState('')
   const [error, setError] = useState('')
@@ -82,7 +82,7 @@ export default function ShootAlbum(props: Source & {
       const response = await fetch(endpoint, {
         method: cancel ? 'DELETE' : 'POST', headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify(cancel ? { id: status?.id } : resume ? { resume: status?.id, projectId: project?.id } : {
-          brief, maximum: Number(maximum),
+          brief, maximum: maximum ? Number(maximum) : null,
           ...(project ? { projectId: project.id, items: copies }
             : { groups: photos.map(photo => photo.versions.map(file => file.id)) }),
         }),
@@ -130,7 +130,7 @@ export default function ShootAlbum(props: Source & {
           <h3>{status.state === 'cancelled' ? 'Album stopped' : 'Album paused'}</h3>
           {status.error && <p className="navi-error">{status.error}</p>}
           {status.brief && <p>{status.brief}</p>}
-          <p><strong>{status.saved}</strong> saved {status.saved === 1 ? 'reply' : 'replies'} · Up to {status.maximum} photos</p>
+          <p><strong>{status.saved}</strong> saved {status.saved === 1 ? 'reply' : 'replies'} · {status.maximum ? `Up to ${status.maximum} photos` : 'No photo limit'}</p>
           <p className="navi-hint">Resume uses the original photos and reuses matching replies. Only a reviewed album is saved as a project.</p>
         </div>
       ) : running ? (
@@ -160,7 +160,7 @@ export default function ShootAlbum(props: Source & {
               onChange={e => setBrief(e.target.value)} />
           </label>
           <label className="shoot-limit">Maximum photos
-            <input className="field" type="number" min={1} max={60} required value={maximum} onChange={e => setMaximum(e.target.value)} />
+            <input className="field" type="number" min={1} placeholder="Unlimited" value={maximum} onChange={e => setMaximum(e.target.value)} />
           </label>
           <p>{project
             ? 'Navi starts with your saved edits, selects and develops photos, then reviews the album before saving it as a new project. This project stays unchanged.'
@@ -184,7 +184,7 @@ export default function ShootAlbum(props: Source & {
           <button type="button" className="button button-secondary" disabled={saving} onClick={() => {
             setDismissed(status.id)
             setBrief(status.brief)
-            setMaximum(String(status.maximum))
+            setMaximum(status.maximum?.toString() ?? '')
           }}>Start over</button>
           <button type="button" className="button button-primary" disabled={saving}
             onClick={() => void submit(false, true)}>Resume album</button>
@@ -193,7 +193,7 @@ export default function ShootAlbum(props: Source & {
             onClick={() => void submit(true)}>Cancel album</button>}
           <button type="button" className="button button-primary" onClick={() => dialog.current?.close()}>Run in background</button>
         </> : <button type="button" className="button button-primary" onClick={() => void submit(false)}
-          disabled={!previews.length || disabled || saving || !Number.isInteger(+maximum) || +maximum < 1 || +maximum > 60}>
+          disabled={!previews.length || disabled || saving || (!!maximum && (!Number.isSafeInteger(+maximum) || +maximum < 1))}>
           <LuSparkles size={16} /> Create reviewed album
         </button>}
       </footer>

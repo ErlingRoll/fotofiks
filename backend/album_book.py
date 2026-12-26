@@ -58,9 +58,12 @@ def frames(group: list[dict], is_cover: bool, bottom: float):
         yield item, MARGIN + column * (width + GAP), top, width, bottom - top
 
 
-def proof(title: str, items: list[dict], cover_id: str | None, images: dict[str, Path]) -> Image.Image:
+def proof(title: str, items: list[dict], cover_id: str | None, images: dict[str, Path],
+          *, cover_item: dict | None = None) -> Image.Image:
     """Show every spread together, with the review turn's stable photo numbers."""
-    sequence = list(pages(items, cover_id))
+    sequence = list(pages(items, None if cover_item else cover_id))
+    if cover_item:
+        sequence.insert(0, (True, [cover_item]))
     if not sequence:
         raise ValueError("Select at least one photo.")
     paper, ink, muted = PALETTES[(theme(items) or ("paper", "serif"))[0]]
