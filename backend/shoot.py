@@ -164,12 +164,12 @@ class VisualSession:
         self.host = host
         self.prefix = prefix
 
-    async def ask(self, stage, directions, image, parse, *, review_numbers=()):
+    async def ask(self, stage, directions, image, parse, *, review_numbers=(), correction=""):
         prompt = self.prefix + stage + ". " + directions
         if len(prompt) > 15500:
             raise HTTPException(422, "This review exceeds Navi’s message limit. Try a smaller album.")
         original = prompt
-        attempts = 3 if review_numbers else 2
+        attempts = 4 if correction else 3 if review_numbers else 2
         for attempt in range(attempts):
             self.job.check()
             data = {"prompt": prompt, "image": image}
@@ -180,6 +180,25 @@ class VisualSession:
                 ensure(isinstance(value, dict))
                 return parse(value)
             except (KeyError, ValueError, TypeError, HTTPException, RecursionError) as error:
+                if correction:
+                    # Only share fixed validation hints. Never echo untrusted replies or exception text.
+                    reason = "Check JSON fields, selected IDs and changed settings."
+                    if isinstance(error, json.JSONDecodeError):
+                        reason = "Invalid JSON. Return one compact object without commentary or fences."
+                    elif isinstance(error, ReviewProblem):
+                        reason = str(error)[:155]
+                    elif isinstance(error, HTTPException) and error.status_code == 400:
+                        reason = "Check text lengths and adjustment ranges. Use whole numbers for controls."
+                    if attempt + 1 < attempts:
+                        prompt = original + f"\nCorrection {attempt + 1}. {reason} {correction}"
+                        if len(prompt) > 16000:
+                            prompt = original + f"\nCorrection {attempt + 1}. {reason} JSON only."
+                        self.job.progress("Correcting " + stage.lower(), self.job.completed, self.job.total)
+                        continue
+                    if self.job._journal:
+                        self.job.saved -= self.job._journal.reject(data)
+                    raise HTTPException(502, f"Navi could not complete {stage.lower()}. {reason} "
+                                             "Resume to retry. No unreviewed project was saved.") from None
                 if review_numbers and attempt + 1 < attempts:
                     reason = "Return one valid JSON object without commentary."
                     if isinstance(error, ReviewProblem):

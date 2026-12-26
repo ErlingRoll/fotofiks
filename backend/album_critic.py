@@ -9,7 +9,7 @@ from starlette.concurrency import run_in_threadpool as local
 from starlette.exceptions import HTTPException
 
 from . import album_book, navi_preview, organization, project_edits, project_media, shoot, shoot_proof
-from .shoot import compact, ensure, words
+from .shoot import ReviewProblem, compact, ensure, words
 
 
 def camera_context(path):
@@ -116,8 +116,34 @@ def edition_text(language):
 
 
 def section_plan(reply, batch, limit, first):
-    ensure(reply.keys() <= {"title", "message", "cover", "palette", "typography", "spreads", "edits"})
-    design = shoot.design_for({k: v for k, v in reply.items() if k != "edits"}, shoot.numbered(batch), limit)
+    required = {"title", "message", "cover", "palette", "typography", "spreads"}
+    if not required <= reply.keys() <= required | {"edits"}:
+        raise ReviewProblem("Use title, message, cover, palette, typography, spreads and optional edits at root only.")
+    if reply["palette"] not in ("paper", "sand", "ink") or reply["typography"] not in ("serif", "sans"):
+        raise ReviewProblem("Use palette paper, ink or sand and typography serif or sans.")
+    rows = reply["spreads"]
+    if not isinstance(rows, list) or not rows:
+        raise ReviewProblem("Supply a nonempty list of spreads.")
+    available, seen = shoot.numbered(batch), set()
+    for i, row in enumerate(rows, 1):
+        if not isinstance(row, dict) or row.keys() - {"chapter", "photos", "layout"}:
+            raise ReviewProblem(f"Spread {i} takes only photos, optional chapter and optional layout.")
+        ids = row.get("photos")
+        if not isinstance(ids, list) or not 1 <= len(ids) <= 3:
+            raise ReviewProblem(f"Spread {i} needs an array of 1 to 3 photo numbers.")
+        for n in ids:
+            if type(n) is not int or n not in available:
+                raise ReviewProblem(f"Spread {i} contains an ID outside the current sheet or a non-integer ID.")
+            if n in seen:
+                raise ReviewProblem(f"Photo {n} appears twice. Each chosen ID belongs in just one spread.")
+            seen.add(n)
+        if "layout" in row and (not isinstance(row["layout"], str) or album_book.SIZES.get(row["layout"]) != len(ids)):
+            raise ReviewProblem(f"Layout does not match the photo count on spread {i}. Omit layout if unsure.")
+    if len(seen) > limit:
+        raise ReviewProblem(f"Choose at most {limit} photos including any alternatives.")
+    if type(reply["cover"]) is not int or reply["cover"] not in seen:
+        raise ReviewProblem("Use a local numeric cover ID that is also in this section's spreads.")
+    design = shoot.design_for({k: v for k, v in reply.items() if k != "edits"}, available, limit)
     selected = [n for row in design["spreads"] for n in row["photos"]]
     current = {f.number: {"kind": "image", "style": "classic", "adjustments": project_edits.DEFAULT_ADJUSTMENTS,
                           **(f.draft or {}), "title": "", "caption": ""}
@@ -219,7 +245,9 @@ async def final_review(director, book, ordered, frames):
                 "Do not drop the cover without replacing it. " + shoot.EDIT +
                 f" Book {compact(book)}. Text [id,title,caption,chapter]: {compact(script)}.",
                 await local(proof_image, book, items, frames),
-                lambda data: critique(data, items, book, frames))
+                lambda data: critique(data, items, book, frames),
+                correction="Use boolean approved and a finding in message (1–600 chars). Only reject with concrete "
+                           "changes to the current proof. Approval requires no corrections. JSON only.")
             if correction:
                 book, revised, changes = correction
                 if changes:
@@ -309,7 +337,11 @@ async def make(director, groups, library, alternatives):
             "Text starts blank. Supply meaningful captions where warranted. Correct dark faces with local light, "
             "tilt with straighten, black lens corners with zoom. Preserve authentic night and silhouettes. " +
             shoot.EDIT + " Data: " + compact(notes),
-            await local(detail_sheet, batch), lambda data: section_plan(data, batch, limit, book))
+            await local(detail_sheet, batch), lambda data: section_plan(data, batch, limit, book),
+            correction=f"Rebuild the complete JSON for this section only. Allowed IDs {list(notes)}. "
+                       f"At most {limit} photos. Keep schema keys and enum values in English. "
+                       "Only edit chosen photos. Give one short message (1–500 chars). "
+                       "Use a local cover already included in spreads. No approval or explanation outside JSON.")
         if not book:
             book = {k: v for k, v in design.items() if k != "spreads"}
         for row in design["spreads"]:

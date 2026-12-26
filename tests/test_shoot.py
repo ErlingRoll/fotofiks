@@ -131,6 +131,18 @@ class ShootTest(unittest.TestCase):
         self.assertIn("Technical review.", self.prompts[-2])
         self.assertEqual(self.job.project["selected"], 2)
 
+    def test_edition_retries_with_specific_feedback_before_reproof(self):
+        self.job.language = "nb"
+        valid = design([1, 2])
+        self.run_job([{"keep": [1, 2]}, design([1, 1]), {**valid, "cover": 99},
+                      {**valid, "spreads": [{"photos": [1, 2], "layout": "details"}]}, valid, APPROVE,
+                      {"approved": False, "message": "Endre."}, APPROVE])
+        self.assertEqual(self.job.state, "ready", self.job.error)
+        self.assertIn("Photo 1 appears twice", self.prompts[2])
+        self.assertIn("local numeric cover ID", self.prompts[3])
+        self.assertIn("Layout does not match", self.prompts[4])
+        self.assertIn("Only reject with concrete", self.prompts[-1])
+
     def test_rejected_pair_can_only_be_reconsidered_once_across_batches(self):
         primary = [shoot.Frame(n, n, {}, Path(), Path(), metrics={}) for n in range(1, 12)]
         extras = [shoot.Frame(n, 12, {}, Path(), Path(), metrics={}) for n in (12, 13)]
