@@ -26,7 +26,7 @@ from starlette.staticfiles import StaticFiles
 
 from .capture import capture_key
 from . import navi, navi_plan, navi_selection, navi_style, shoot_jobs, trip_captions
-from . import album_update, album_export, library_folders, organization, photo_overlay, project_edits, project_media, sd_cards
+from . import turprep, album_update, album_export, library_folders, organization, photo_overlay, project_edits, project_media, sd_cards
 
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -763,6 +763,18 @@ def get_album_asset(request: Request) -> Response:
     return album_export.album_asset(requested_project(request), request.path_params["asset_id"])
 
 
+async def review_trip_dates(request: Request) -> JSONResponse:
+    options = await project_edits.read_payload(request)
+    data = await run_in_threadpool(turprep.review, requested_project(request), options)
+    return JSONResponse(data, headers=album_export.NO_CACHE)
+
+
+async def export_trip_days(request: Request) -> JSONResponse:
+    plan = await project_edits.read_payload(request)
+    return await run_in_threadpool(album_export.start_export, requested_project(request),
+                                   quality=request.query_params.get("quality", "full"), trip_plan=plan)
+
+
 def start_album_export(request: Request) -> Response:
     return album_export.start_export(requested_project(request), quality=request.query_params.get("quality", "full"))
 
@@ -772,7 +784,7 @@ def album_export_status(request: Request) -> Response:
 
 
 def download_album_export(request: Request) -> Response:
-    return album_export.download_export(requested_project(request), request.path_params["export_id"])
+    return album_export.download_export(requested_project(request), request.path_params["export_id"], request.query_params.get("day"))
 
 
 def home(_request: Request) -> FileResponse:
@@ -828,6 +840,8 @@ routes = [
     Route("/api/projects/{project_id}/album/cover", get_album_cover),
     Route("/api/projects/{project_id}/album/cover", update_album_cover, methods=['PATCH']),
     Route("/api/projects/{project_id}/album/assets/{asset_id}", get_album_asset),
+    Route("/api/projects/{project_id}/album/turprep/review", review_trip_dates, methods=["POST"]),
+    Route("/api/projects/{project_id}/album/turprep/export", export_trip_days, methods=["POST"]),
     Route("/api/projects/{project_id}/album/export", start_album_export, methods=["POST"]),
     Route("/api/projects/{project_id}/album/export/{export_id}", album_export_status),
     Route("/api/projects/{project_id}/album/export/{export_id}/download", download_album_export),

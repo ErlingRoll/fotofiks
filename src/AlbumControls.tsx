@@ -1,3 +1,4 @@
+import TurprepExport from './TurprepExport'
 import { useEffect, useRef, useState } from 'react'
 import { LuArrowDownToLine, LuEye, LuLoaderCircle, LuPencil, LuUndo2, LuX } from 'react-icons/lu'
 import { readResponse } from './media'
@@ -207,6 +208,7 @@ export default function AlbumControls({ project, hasItems, disabled, revision, o
         }}>
           <LuArrowDownToLine size={17} aria-hidden="true" /> {busy ? 'Export progress' : 'Export album'}
         </button>
+        <TurprepExport key={base + revision} base={base} disabled={disabled || !hasItems || busy} revision={revision}/>
       </div>
       <dialog className={`album-dialog${viewingPhoto ? ' album-dialog--photo' : ''}`} ref={dialog}
         aria-labelledby="album-dialog-title" onCancel={event => { event.preventDefault(); close() }} onClose={() => {

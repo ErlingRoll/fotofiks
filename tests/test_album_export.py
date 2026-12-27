@@ -306,3 +306,70 @@ class AlbumExportTests(unittest.TestCase):
     def clear_job(job_id):
         with album_export.JOBS_LOCK:
             album_export.remove_job(album_export.JOBS[job_id])
+
+
+class TripExportTests(unittest.TestCase):
+    def test_dated_export_with_manual_dates_and_clock_changes(self):
+        from backend import turprep
+        temporary = TemporaryDirectory()
+        self.addCleanup(temporary.cleanup)
+        root = Path(temporary.name)
+        project = root / project_edits.create_project(root, 'Test trip')['id']
+        sources = []
+        for i in range(117):
+            path = root / f'{i}.jpg'
+            tags = Image.Exif()
+            if i != 0:
+                tags[36867] = f'2026:12:{18+i%9} 19:15:00'
+                if i % 2:
+                    tags[36881] = '+01:00'
+            Image.new('RGB', (40, 30), 'teal').save(path, exif=tags)
+            sources.append((dict(id=str(i), kind='image', name=path.name,
+                                 extension='.jpg', size=path.stat().st_size), path))
+        project_media.add_items(project, sources)
+        with project_media.transaction(project) as db:
+            item = project_media.load_items(db)[0]
+            item.update(chapter='Gardermoen', layout='opener', title='Test', caption='Flight')
+            db.execute('UPDATE items SET record = ? WHERE id = ?', (json.dumps(item), item['id']))
+        data = turprep.review(project, dict(trip='Asia/Tokyo'))
+        self.assertFalse(data['rows'][0]['local'])
+        self.assertTrue(data['rows'][1]['local'].startswith('2026-12-20 03:15:00'))
+        self.assertFalse(data['rows'][2]['local'])
+        with self.assertRaises(HTTPException):
+            turprep.review(project, dict(trip='not-a-zone'))
+        data = turprep.review(project, dict(trip='Asia/Tokyo', camera='Europe/Oslo'))
+        dates = {r['id']: r['local'][:10] or '2026-12-18' for r in data['rows']}
+        plan = dict(first='2026-12-18', last='2026-12-27', revision=data['revision'], dates=dates)
+        for bad in [dict(revision='wrong'), dict(dates={}), dict(first='2026-12-19')]:
+            with self.assertRaises(HTTPException):
+                album_export.start_export(project, trip_plan=plan | bad)
+        for quality in ['full', 'preview']:
+            job = json.loads(album_export.start_export(project, quality=quality, trip_plan=plan).body)['id']
+            self.addCleanup(AlbumExportTests.clear_job, job)
+            stop = time.monotonic() + 30
+            while time.monotonic() < stop:
+                status = json.loads(album_export.export_status(project, job).body)
+                if status['state'] in ('ready', 'failed'):
+                    break
+                time.sleep(.02)
+            self.assertEqual(status['state'], 'ready', status)
+            self.assertEqual(status['completed'], 117)
+            self.assertEqual(len(status['days']), 10)
+            with self.assertRaises(HTTPException):
+                album_export.download_export(project, job, '../album')
+            seen = []
+            for day in status['days']:
+                response = album_export.download_export(project, job, day['date'])
+                with ZipFile(response.path) as archive:
+                    self.assertNotIn('book.pdf', archive.namelist())
+                    meta = json.loads(archive.comment)
+                    self.assertEqual(meta['date'], day['date'])
+                    self.assertEqual(meta['ids'], [key for key, value in dates.items() if value == day['date']])
+                    page = archive.read('index.html').decode()
+                    self.assertEqual(page.count('data-fotofiks-id='), day['count'])
+                    if day['date'] == '2026-12-18':
+                        self.assertIn('Gardermoen · Test', page)
+                        self.assertIn('Flight', page)
+                    seen.extend(meta['ids'])
+                album_export.release_download(response.job)
+            self.assertCountEqual(seen, list(dates))

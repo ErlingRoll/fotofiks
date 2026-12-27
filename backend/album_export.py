@@ -19,7 +19,7 @@ from starlette.concurrency import run_in_threadpool
 from starlette.exceptions import HTTPException
 from starlette.responses import FileResponse, HTMLResponse, JSONResponse
 
-from . import album_book, project_edits, project_media, video_render
+from . import turprep, album_book, project_edits, project_media, video_render
 
 
 LOG = logging.getLogger(__name__)
@@ -180,6 +180,8 @@ class ExportJob:
     id: str
     project: Path
     quality: str
+    dates: dict | None = None
+    days: list | None = None
     introduction: str = ""
     show_count: bool = True
     total: int = 0
@@ -197,6 +199,8 @@ class ExportJob:
             "id": self.id, "state": self.state, "quality": self.quality,
             "completed": self.completed, "total": self.total,
         }
+        if self.state == "ready" and self.days:
+            result["days"] = self.days
         if self.error:
             result["error"] = self.error
         return result
@@ -298,7 +302,13 @@ def build_export(
     try:
         with resources:
             folder = TemporaryDirectory(prefix="fotofix-album-", ignore_cleanup_errors=True)
-            write_archive(Path(folder.name), title, snapshot, cover_id, job)
+            if job.dates:
+                def progress():
+                    with JOBS_LOCK:
+                        job.completed += 1
+                job.days = turprep.write_days(Path(folder.name), title, snapshot, cover_id, job, archive_media, progress)
+            else:
+                write_archive(Path(folder.name), title, snapshot, cover_id, job)
     except HTTPException as error:
         message = str(error.detail)
     except Exception:
@@ -318,7 +328,7 @@ def build_export(
         timer.start()
 
 
-def start_export(project: Path, *, quality: str = "full") -> JSONResponse:
+def start_export(project: Path, *, quality: str = "full", trip_plan=None) -> JSONResponse:
     if quality not in QUALITIES:
         raise HTTPException(400, "Choose a full-quality export or a preview copy.")
     job = reserve_export(project, quality)
@@ -328,6 +338,8 @@ def start_export(project: Path, *, quality: str = "full") -> JSONResponse:
             snapshot, cover_id = resources.enter_context(project_media.snapshot(project, text=text))
             if not snapshot:
                 raise HTTPException(400, "Add at least one photo or video before exporting.")
+            if trip_plan is not None:
+                job.dates = turprep.validate(trip_plan, snapshot, cover_id)
             title = text.get("albumTitle", project_name(project))
             job.introduction = text.get("introduction", "")
             job.show_count = text.get("countDisplay") != "hidden"
@@ -363,8 +375,8 @@ def export_status(project: Path, export_id: str) -> JSONResponse:
 
 
 class ArchiveResponse(FileResponse):
-    def __init__(self, job: ExportJob, path: Path):
-        super().__init__(path, media_type="application/zip", filename=job.filename, headers=NO_CACHE)
+    def __init__(self, job: ExportJob, path: Path, filename=None):
+        super().__init__(path, media_type="application/zip", filename=filename or job.filename, headers=NO_CACHE)
         self.job = job
 
     async def __call__(self, scope, receive, send) -> None:
@@ -375,11 +387,16 @@ class ArchiveResponse(FileResponse):
                 await run_in_threadpool(release_download, self.job)
 
 
-def download_export(project: Path, export_id: str) -> FileResponse:
+def download_export(project: Path, export_id: str, day: str | None = None) -> FileResponse:
     with JOBS_LOCK:
         job = find_job(project, export_id)
         if not job.folder:
             raise HTTPException(409, job.error or "This album is still being prepared.")
-        response = ArchiveResponse(job, Path(job.folder.name) / "album.zip")
+        if job.days or day is not None:
+            if not any(d["date"] == day for d in job.days or []):
+                raise HTTPException(404, "Unknown trip day.")
+            response = ArchiveResponse(job, Path(job.folder.name) / f"{day}.zip", f"{day}-turprep.zip")
+        else:
+            response = ArchiveResponse(job, Path(job.folder.name) / "album.zip")
         job.downloads += 1
         return response
