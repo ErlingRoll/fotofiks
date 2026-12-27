@@ -11,6 +11,7 @@ import {
 import { useCallback, useEffect, useMemo, useRef, useState, type DragEvent, type ReactNode } from 'react'
 import { toast, type Id } from 'react-toastify'
 import AlbumControls from './AlbumControls'
+import AlbumUpdate from './AlbumUpdate'
 import { ProjectItemEditor } from './ImageEditor'
 import LibraryExplorer from './LibraryExplorer'
 import {
@@ -1149,6 +1150,20 @@ export default function App() {
         )}
         {project && <section className="inspector-section album-section" aria-label="Album" hidden={view !== 'project'}>
           <h2>Album</h2>
+          {!!projectItems?.length && <AlbumUpdate key={project.id} project={project} items={projectItems}
+            coverItemId={coverItemId} disabled={working || creatingProject || !!editorItem || !!progress}
+            onApplied={(updated, added) => {
+              setProjectItems(updated)
+              if (added) {
+                setProjectRevision(current => current + 1)
+                setFolderView('all')
+                setSelectedEdit(null)
+                const previous = new Set(projectItems.map(item => item.id))
+                const first = updated.find(item => !previous.has(item.id))
+                if (first) setSelectedProjectId(first.id)
+              }
+              projectNotice(added ? `Added ${added} to the existing album.` : 'Imports marked as reviewed.')
+            }} />}
           <AlbumControls key={project.id} project={project} hasItems={Boolean(projectItems?.length)} revision={projectRevision}
             onSaved={item => {
               if (item) setProjectItems(items => items?.map(entry => entry.id === item.id ? item : entry) ?? null)

@@ -101,6 +101,16 @@ Open **Project** and choose **Select with Navi** beside **Choose media** in an e
 - Inspect the previews, uncheck any exceptions and choose **Add** or **Remove** with the displayed count. Additions go to the project folder shown at review. **Start over** discards the proposal. If your project changes during selection, reload and ask again.
 - **Restore last removal** in the selection dialog brings back the last available batch with saved edits. Removed copies stay on disk in the project and never delete Library originals. Re-added sources are skipped during restore. If a folder was deleted, its photos return to Unfiled.
 
+#### Update an existing album with new imports
+
+1. Import the card into **Library**. Fotofiks recognizes identical files by content. You can leave the older files on the card.
+2. Open the existing project and choose **Album → Update album with Navi**. The first check starts at the creation time of the project record. Later checks also exclude batches you finished here. Matching Sony RAW and JPEG files count as one capture. Videos and photos already in the album are excluded.
+3. Uncheck unrelated imports to leave them for later. Add a brief if useful, then choose **Review new photos**. The project's named Navi chat gets numbered previews, detail crops, capture times, style preferences and relevant album text and pages. Navi selects, develops and checks the additions. You can close the dialog during review and reopen it to see progress or resume an interrupted job.
+4. Inspect the edited previews, captions and placements. Fotofiks uses camera times to find nearby pages without splitting existing spreads. Photos with missing times go at the end. In a designed book, Navi can start a chapter between sections or at the end. Check placement if your camera clock was wrong.
+5. Uncheck any unwanted suggestions and choose **Add … to album**. This keeps the same album, cover, text, folders, existing edits and relative order. New copies go into **Unfiled**. The whole submitted batch counts as reviewed for this album, including skipped choices. **Mark reviewed** finishes without adding photos. **Discard** leaves the batch available for another review. If you changed the album during review, discard the outdated proposal and start again.
+
+To revisit older imports, use **Select with Navi**. **Make album with Navi** creates a separate project.
+
 #### Make a book from an open project
 
 Choose **Make album with Navi** beside **Plan with Navi** in the Project header. Navi considers the saved photos across all project folders, even when you are browsing one folder. She skips videos. Only versions in the project are used, so library files can be offline. Matching RAW and JPEG copies in the same folder count as one capture.

@@ -250,7 +250,7 @@ def check_revision(database, expected):
 
 
 def add_items(project: Path, sources: list[tuple[dict, Path]], folder_id: object = None,
-              *, expected_revision: str | None = None) -> dict:
+              *, expected_revision: str | None = None, finalize=None) -> dict:
     root = project / "items"
     published = []
     try:
@@ -292,6 +292,9 @@ def add_items(project: Path, sources: list[tuple[dict, Path]], folder_id: object
                 ))
                 present.add(source["id"])
                 position += 1
+            if finalize is not None:
+                # Placement and review receipts commit or roll back with the new copies.
+                finalize(database, len(published))
             items = [display_item(item) for item in load_items(database)]
     except OSError as error:
         for directory in published:

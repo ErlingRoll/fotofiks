@@ -1,0 +1,206 @@
+"""Fictional library and isolated project replies only."""
+import json
+import os
+import unittest
+from datetime import datetime
+from pathlib import Path
+from tempfile import TemporaryDirectory
+from unittest.mock import AsyncMock, patch
+
+from PIL import Image
+from starlette.exceptions import HTTPException
+
+from backend import album_update as update, navi, project_edits, project_media as media, shoot_jobs
+
+
+class AlbumUpdateTest(unittest.IsolatedAsyncioTestCase):
+    def setUp(self):
+        self.library = Path(self.enterContext(TemporaryDirectory()))
+        root = self.library / ".projects"
+        self.project = root / project_edits.create_project(root, "Fjell")["id"]
+        os.utime(self.project / "project.json", (1700000000, 1700000000))
+        self.files = []
+        for i, hour in enumerate([9, 10, 14, 15, 11, 12, 18], 1):
+            folder = self.library / f"{i:064x}"
+            folder.mkdir()
+            path = folder / "original.jpg"
+            exif = Image.Exif()
+            exif[36867] = f"2023:01:01 {hour:02d}:00:00"
+            Image.new("RGB", (120, 80), (20 * i, 50, 160)).save(path, exif=exif)
+            year = 2020 if i <= 4 else 2025
+            item = dict(id=folder.name, name=f"{i}.jpg", kind="image", extension=".jpg",
+                        size=path.stat().st_size, importedAt=f"{year}-01-0{i}T00:00:00+00:00")
+            (folder / "item.json").write_text(json.dumps(item))
+            self.files.append((item, path))
+        folder = media.create_folder(self.project, {"name": "Vinter"})
+        media.add_items(self.project, self.files[:3], folder["id"])
+        with media.transaction(self.project) as db:
+            for i, item in enumerate(media.load_items(db)):
+                item.update(language="nb", palette="sand", layout="pair" if i < 2 else "hero",
+                            chapter=["Skogen", "", "Fjellet"][i], caption="Snø", title="Spor")
+                item["adjustments"]["warmth"] = 12
+                db.execute("UPDATE items SET record=? WHERE id=?", (json.dumps(item), item["id"]))
+        self.items = media.list_items(self.project)
+        self.cover = media.set_cover(self.project, self.items[2]["id"])
+        media.save_album_text(self.project, dict(field="introduction", previous="", value="Helg"))
+        self.keys = [i["id"] for i, _ in self.files]
+        self.records = [i for i, _ in self.files[:6]]
+        self.enterContext(patch.object(update, "jobs", {}))
+        self.enterContext(patch.object(shoot_jobs, "active", None))
+        self.enterContext(patch.object(shoot_jobs, "selecting", None))
+        self.enterContext(patch.object(navi, "configured_host", return_value="test"))
+        self.enterContext(patch.object(navi, "saved_reply", self.reply))
+        self.prompts = []
+        self.picks = [1, 2]
+        self.keep = [1, 2]
+
+    async def reply(self, chat, data, request):
+        self.assertEqual(chat.project, self.project)
+        self.assertTrue(data["image"]["data"])
+        prompt = data["prompt"]
+        self.prompts.append(prompt)
+        if "Photo selection. " in prompt or "Photo review. " in prompt:
+            return json.dumps({"picks": [{"photo": n, "reason": "Fjell i sol"} for n in self.picks]})
+        self.assertIn("Norwegian Bokmål", prompt)
+        if "Development. " in prompt:
+            return json.dumps({"edits": {"1": {"caption": "Utsikten", "adjustments": {"contrast": 7}}}})
+        if "Technical review. " in prompt:
+            return json.dumps({"approved": True, "message": "Skarp"})
+        self.assertIn("Album update review. ", prompt)
+        chapter = {} if "Omit chapter." in prompt else {"chapter": "Dalen"}
+        return json.dumps({"keep": self.keep, "message": "God overgang", **chapter})
+
+    async def request(self, method="GET", **body):
+        req = AsyncMock(method=method, headers={"content-type": "application/json"}, query_params={})
+        req.json.return_value = body
+        result = await update.endpoint(req, self.project, self.library, lambda: iter(self.records))
+        return json.loads(result.body)
+
+    async def start(self, groups=None):
+        await self.request("POST", items=self.items, coverItemId=self.cover,
+                           groups=groups if groups is not None else [[key] for key in self.keys[4:6]])
+        await shoot_jobs.selecting.task
+        return (await self.request())["job"]
+
+    async def test_merge_between_spreads_preserves_originals_and_new_arrivals(self):
+        self.records.extend(dict(self.records[3], id=f"{n:064x}") for n in range(100, 599))
+        self.records.append(dict(self.records[5], id="f" * 64, kind="video"))
+        groups = (await self.request())["groups"]
+        self.assertEqual([g[0]["id"] for g in groups], self.keys[4:6])
+        self.keep = [1]
+        job = await self.start()
+        self.assertEqual(job["state"], "ready", job["error"])
+        self.assertEqual(len(self.prompts), 5)
+        self.assertEqual(media.list_items(self.project), self.items)
+        self.assertEqual([p["offset"] for p in job["picks"]], [2])
+        update.jobs.clear()
+        self.assertEqual((await self.request())["job"]["picks"], job["picks"])
+        self.records.append(self.files[-1][0])
+        with self.assertRaises(HTTPException):
+            await self.request("PATCH", id=job["id"], ids=[self.keys[5]])
+        result = await self.request("PATCH", id=job["id"], ids=[self.keys[4]])
+        self.assertEqual(result["added"], 1)
+        text = {}
+        items, cover = media.album_contents(self.project, text=text)
+        self.assertEqual(cover, self.cover)
+        self.assertEqual(text["introduction"], "Helg")
+        self.assertEqual(items[:2] + items[3:], self.items)
+        self.assertEqual(items[2]["adjustments"]["contrast"], 7)
+        self.assertEqual(items[2]["caption"], "Utsikten")
+        self.assertEqual(items[2]["chapter"], "Dalen")
+        self.assertEqual(items[2]["palette"], "sand")
+        self.assertEqual(len(list(self.project.parent.glob("*/project.json"))), 1)
+        remaining = (await self.request())["groups"]
+        self.assertEqual([g[0]["id"] for g in remaining], self.keys[-1:])
+
+    async def test_no_old_outtakes_or_existing_sources_even_if_reimported(self):
+        self.records[0] = dict(self.records[0], importedAt=self.records[4]["importedAt"])
+        for index in (0, 3):
+            with self.assertRaises(HTTPException):
+                await self.start([[self.keys[index]]])
+        self.assertFalse(self.prompts)
+        with patch.object(update, "identity", return_value="same-as-album"):
+            self.assertEqual((await self.request())["groups"], [])
+
+    async def test_pair_is_one_candidate_and_late_companion_is_skipped(self):
+        self.records[5] = dict(self.records[5], extension=".arw")
+        with patch.object(update, "identity", side_effect=lambda item, _: "pair" if item in self.records[4:] else None):
+            groups = (await self.request())["groups"]
+            self.assertEqual([[f["id"] for f in g] for g in groups], [self.keys[4:6]])
+            self.records[4]["importedAt"] = self.records[0]["importedAt"]
+            self.assertEqual((await self.request())["groups"], [])
+
+    def test_times_inside_an_existing_pair_do_not_reverse_new_captures(self):
+        frames = shoot_jobs.sources(self.library, [[key] for key in self.keys[4:6]], self.library)
+        times = [datetime(2025, 1, 1, h) for h in (9, 12, 14, 11, 10)]
+        with patch.object(update, "camera_time", side_effect=times):
+            positions, _ = update.place(self.project, self.items, [pair[0] for pair in frames])
+        self.assertEqual([(gap, [f.number for f in batch]) for gap, batch in positions], [(0, [2]), (2, [1])])
+
+    async def test_gallery_keeps_its_layout_and_missing_dates_go_last(self):
+        with media.transaction(self.project) as db:
+            for item in media.load_items(db):
+                for key in ("chapter", "layout", "palette"):
+                    item.pop(key)
+                db.execute("UPDATE items SET record=? WHERE id=?", (json.dumps(item), item["id"]))
+        self.items = media.list_items(self.project)
+        with patch.object(update, "camera_time", return_value=None):
+            job = await self.start()
+        result = await self.request("PATCH", id=job["id"], ids=self.keys[4:6])
+        self.assertEqual(result["items"][:3], self.items)
+        self.assertEqual(result["added"], 2)
+        self.assertFalse(any("layout" in item for item in result["items"]))
+
+    async def test_header_or_cover_change_blocks_even_mark_reviewed(self):
+        self.picks = []
+        job = await self.start()
+        media.set_cover(self.project, None)
+        with self.assertRaises(HTTPException):
+            await self.request("PATCH", id=job["id"], ids=[])
+        media.set_cover(self.project, self.cover)
+        media.save_album_text(self.project, dict(field="introduction", previous="Helg", value="Ferie"))
+        with self.assertRaises(HTTPException):
+            await self.request("PATCH", id=job["id"], ids=[])
+        await self.request("DELETE", id=job["id"])
+        self.assertEqual(len((await self.request())["groups"]), 2)
+
+    async def test_manual_caption_change_rolls_back_copies_and_receipts(self):
+        job = await self.start()
+        media.save_album_text(self.project, dict(field="caption", itemId=self.cover, previous="Snø", value="Sol"))
+        before = media.list_items(self.project)
+        with self.assertRaises(HTTPException) as error:
+            await self.request("PATCH", id=job["id"], ids=self.keys[4:6])
+        self.assertEqual(error.exception.status_code, 409)
+        self.assertEqual(media.list_items(self.project), before)
+        self.assertEqual(len(list((self.project / "items").iterdir())), 3)
+        await self.request("DELETE", id=job["id"])
+        self.assertEqual(len((await self.request())["groups"]), 2)
+
+    async def test_concurrent_manual_addition_is_never_overwritten(self):
+        job = await self.start()
+        before = media.add_items(self.project, self.files[4:5])["items"]
+        with self.assertRaises(HTTPException):
+            await self.request("PATCH", id=job["id"], ids=self.keys[4:6])
+        self.assertEqual(media.list_items(self.project), before)
+
+    async def test_nothing_selected_and_unsubmitted_photos_stay_available(self):
+        self.picks = []
+        job = await self.start([[self.keys[4]]])
+        self.assertEqual(job["state"], "ready")
+        self.assertEqual(job["picks"], [])
+        await self.request("PATCH", id=job["id"], ids=[])
+        self.assertEqual(media.list_items(self.project), self.items)
+        self.assertEqual([g[0]["id"] for g in (await self.request())["groups"]], [self.keys[5]])
+
+    async def test_failure_restart_resume_and_deselect_first_in_chapter(self):
+        with patch.object(navi, "saved_reply", side_effect=HTTPException(503, "offline")):
+            failed = await self.start()
+        self.assertEqual(failed["state"], "failed")
+        update.jobs.clear()
+        await self.request("POST", resume=failed["id"])
+        await shoot_jobs.selecting.task
+        job = (await self.request())["job"]
+        self.assertEqual(job["state"], "ready", job["error"])
+        await self.request("PATCH", id=job["id"], ids=[self.keys[5]])
+        self.assertEqual(media.list_items(self.project)[2]["chapter"], "Dalen")
+        self.assertEqual((await self.request())["groups"], [])
