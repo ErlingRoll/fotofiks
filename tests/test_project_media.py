@@ -115,6 +115,41 @@ class ProjectMediaTest(unittest.TestCase):
             self.assertEqual(snapshot[0][1].read_bytes(), video[1].read_bytes())
         self.assertEqual(project_media.list_items(self.project), [revised])
 
+    def test_insert_after_active_copy_keeps_batch_order_and_other_folders(self):
+        folder = project_media.create_folder(self.project, {"name": "Trail"})["id"]
+        a, gap, b, c = [self.source(f"{name}.png") for name in ("a", "gap", "b", "c")]
+        first, removed, anchor, last = project_media.add_items(self.project, [a, gap, b, c])["items"]
+        project_media.remove_item(self.project, removed["id"])
+        anchor = project_media.update_item(self.project, anchor["id"], {"folderId": folder, "caption": "Morning"})
+        project_media.set_cover(self.project, last["id"])
+        x, y = self.source("x.png"), self.source("y.png")
+        result = project_media.add_items(self.project, [b, x, a, y, x], folder, after_item_id=anchor["id"])
+        items, cover = project_media.album_contents(self.project)
+        self.assertEqual(result, {"added": 2, "items": items})
+        self.assertEqual(items[:2] + items[4:], [first, anchor, last])
+        self.assertEqual(cover, last["id"])
+        self.assertEqual([(i["name"], i["folderId"]) for i in items[2:4]], [("x.png", folder), ("y.png", folder)])
+        again = project_media.add_items(self.project, [x, y], after_item_id=first["id"])
+        self.assertEqual(again, {"added": 0, "items": items})
+        appended = project_media.add_items(self.project, [gap], after_item_id=last["id"])
+        self.assertEqual(appended["items"][:-1], items)
+
+    def test_invalid_anchor_or_copy_failure_preserves_existing_order(self):
+        first, last = project_media.add_items(self.project, [self.source("a.png"), self.source("b.png")])["items"]
+        new = self.source("x.png")
+        for anchor, status in (("missing", 409), ([], 400)):
+            with self.assertRaises(HTTPException) as error:
+                project_media.add_items(self.project, [new], after_item_id=anchor)
+            self.assertEqual(error.exception.status_code, status)
+        missing = self.source("missing.png")
+        missing[1].unlink()
+        with self.assertLogs("backend.project_media"), self.assertRaises(HTTPException):
+            project_media.add_items(self.project, [new, missing], after_item_id=first["id"])
+        self.assertEqual(project_media.list_items(self.project), [first, last])
+        self.assertCountEqual([p.name for p in (self.project / "items").iterdir()], [first["id"], last["id"]])
+        with project_media.transaction(self.project) as db:
+            self.assertEqual(db.execute("SELECT position FROM items ORDER BY position").fetchall(), [(0,), (1,)])
+
     def test_batch_failure_does_not_publish_partial_copies(self):
         photo = self.source("moss.png")
         other = self.source("fern.png")

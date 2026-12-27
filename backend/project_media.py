@@ -250,7 +250,7 @@ def check_revision(database, expected):
 
 
 def add_items(project: Path, sources: list[tuple[dict, Path]], folder_id: object = None,
-              *, expected_revision: str | None = None, finalize=None) -> dict:
+              *, after_item_id: object = None, expected_revision: str | None = None, finalize=None) -> dict:
     root = project / "items"
     published = []
     try:
@@ -260,10 +260,28 @@ def add_items(project: Path, sources: list[tuple[dict, Path]], folder_id: object
                 check_revision(database, expected_revision)
             require_folder(database, folder_id)
             present = {row[0] for row in database.execute("SELECT source_id FROM items")}
-            position, = database.execute("SELECT COALESCE(MAX(position), -1) + 1 FROM items").fetchone()
+            pending = []
             for source, original in sources:
-                if source["id"] in present:
-                    continue
+                if source["id"] not in present:
+                    pending.append((source, original))
+                    present.add(source["id"])
+
+            # Resolve the highlighted copy inside the write transaction. Folder
+            # indices are relative to a filtered list and positions can have gaps.
+            if after_item_id is None:
+                position, = database.execute("SELECT COALESCE(MAX(position), -1) + 1 FROM items").fetchone()
+            else:
+                if not isinstance(after_item_id, str):
+                    raise HTTPException(400, "Choose a project item to insert after.")
+                anchor = database.execute("SELECT position FROM items WHERE id = ?", (after_item_id,)).fetchone()
+                if anchor is None:
+                    raise HTTPException(409, "The selected copy is no longer in this project. Reload and select again.")
+                position = anchor[0] + 1
+                if pending:
+                    database.execute("UPDATE items SET position = position + ? WHERE position >= ?",
+                                     (len(pending), position))
+
+            for source, original in pending:
                 item = {
                     "id": uuid4().hex,
                     "projectId": project.name,
@@ -290,7 +308,6 @@ def add_items(project: Path, sources: list[tuple[dict, Path]], folder_id: object
                 database.execute("INSERT INTO items VALUES (?, ?, ?, ?)", (
                     item["id"], item["sourceId"], position, json.dumps(item, ensure_ascii=False),
                 ))
-                present.add(source["id"])
                 position += 1
             if finalize is not None:
                 # Placement and review receipts commit or roll back with the new copies.

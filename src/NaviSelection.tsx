@@ -36,9 +36,10 @@ function count(n: number) {
   return n + (n === 1 ? ' photo' : ' photos')
 }
 
-export default function NaviSelection({ project, items, coverItemId, all, visible, checked, folder,
+export default function NaviSelection({ project, items, coverItemId, afterItemId, all, visible, checked, folder,
   disabled, loading, failed, onApplied }: Result & {
   project: Project
+  afterItemId: string | null
   all: LibraryItem[]
   visible: LibraryItem[]
   checked: LibraryItem[]
@@ -250,7 +251,8 @@ export default function NaviSelection({ project, items, coverItemId, all, visibl
             onClick={() => dialog.current?.close()}>Run in background</button>
             : !!picks.length && <button type="button" disabled={!selected.length || busy || unavailable}
               className={'button ' + (removing ? 'selection-remove' : 'button-primary')}
-              onClick={() => void send('PATCH', { id: job.id, mode: job.mode, ids: selected.map(p => p.id), folderId: folder?.id },
+              onClick={() => void send('PATCH', { id: job.id, mode: job.mode, ids: selected.map(p => p.id),
+                folderId: folder?.id, afterItemId: removing ? undefined : afterItemId },
                 removing ? 'Removed from project. Restore from Select with Navi.' : 'Selected photos added to project.')}>
               {saving ? 'Saving…' : (removing ? 'Remove ' : 'Add ') + count(selected.length)}
             </button>}

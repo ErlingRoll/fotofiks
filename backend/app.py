@@ -625,13 +625,14 @@ def list_project_items(request: Request) -> JSONResponse:
     return JSONResponse(project_media.list_items(requested_project(request)))
 
 
-def add_project_items(project: Path, source_ids: list[str], folder_id: object = None) -> dict:
+def add_project_items(project: Path, source_ids: list[str], folder_id: object = None,
+                      after_item_id: object = None) -> dict:
     sources = []
     for source_id in dict.fromkeys(source_ids):
         directory = media_directory(source_id)
         item = read_item(directory)
         sources.append((item, directory / f'original{item["extension"]}'))
-    return project_media.add_items(project, sources, folder_id)
+    return project_media.add_items(project, sources, folder_id, after_item_id=after_item_id)
 
 
 async def create_project_items(request: Request) -> JSONResponse:
@@ -639,7 +640,8 @@ async def create_project_items(request: Request) -> JSONResponse:
     source_ids = body.get("sourceIds")
     if not isinstance(source_ids, list) or not source_ids or not all(isinstance(item_id, str) for item_id in source_ids):
         raise HTTPException(400, "Choose at least one photo or video to add.")
-    result = await run_in_threadpool(add_project_items, requested_project(request), source_ids, body.get("folderId"))
+    result = await run_in_threadpool(add_project_items, requested_project(request), source_ids,
+                                     body.get("folderId"), body.get("afterItemId"))
     return JSONResponse(result, status_code=201 if result["added"] else 200)
 
 

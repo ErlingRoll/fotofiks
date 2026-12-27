@@ -66,8 +66,9 @@ export async function setAlbumCover(projectId: string, coverItemId: string | nul
   return (await readResponse<{ coverItemId: string | null }>(response, 'Could not save the album cover.')).coverItemId
 }
 
-export async function addProjectItems(projectId: string, sourceIds: string[], folderId: string | null): Promise<{ items: ProjectItem[]; added: number }> {
-  const response = await fetch(itemsUrl(projectId), request('POST', { sourceIds, folderId }))
+export async function addProjectItems(projectId: string, sourceIds: string[], folderId: string | null,
+  afterItemId: string | null): Promise<{ items: ProjectItem[]; added: number }> {
+  const response = await fetch(itemsUrl(projectId), request('POST', { sourceIds, folderId, afterItemId }))
   return readResponse(response, 'Could not add the selection to the project.')
 }
 

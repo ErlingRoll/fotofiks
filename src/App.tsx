@@ -508,6 +508,9 @@ export default function App() {
 
   function openLibrary() {
     if (photoEditorOpen && working) return
+    // Remember the highlighted row, including the default first row. Choosing
+    // another project in the Library clears this selection and appends instead.
+    if (view === 'project') setSelectedProjectId(selectedEdit ? null : currentItem?.id ?? null)
     for (const id of projectNotices.current) toast.dismiss(id)
     setEditorItem(null)
     setView('library')
@@ -517,7 +520,7 @@ export default function App() {
     if (!project || !projectItems || !selection.length) return
     const ids = selection.map((item) => displayedVersion(item, rawPreferences).id)
     void mutateProject(async () => {
-      const result = await addProjectItems(project.id, ids, destination)
+      const result = await addProjectItems(project.id, ids, destination, selectedProjectId)
       const firstNewItem = result.items.find((item) => !projectItems.some(({ id }) => item.id === id))
       if (result.added) setProjectRevision((current) => current + 1)
       setProjectItems(result.items)
@@ -769,6 +772,7 @@ export default function App() {
 
   const selectWithNavi = view === 'project' && project && projectItems && (
     <NaviSelection key={project.id} project={project} items={projectItems} coverItemId={coverItemId}
+      afterItemId={selectedEdit ? null : currentItem?.id ?? null}
       all={activeItems} visible={showArchive ? [] : visibleItems} checked={showArchive ? [] : checkedItems} folder={tree.find(entry => entry.id === destination)}
       disabled={working || creatingProject || !!editorItem || !!progress} loading={loading} failed={failedToLoad}
       onApplied={(result, message) => {

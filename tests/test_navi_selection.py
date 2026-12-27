@@ -214,6 +214,16 @@ class SelectionTest(unittest.IsolatedAsyncioTestCase):
         self.assertIsNone((await self.request())["job"])
         self.assertTrue(all(path.is_file() for _, path in self.sources))
 
+    async def test_add_reviewed_picks_after_selected_copy_in_proposal_order(self):
+        first, last = media.add_items(self.project, self.sources[:2])["items"]
+        self.replies = [picks(1, 2), picks(1, 2)]
+        await self.start("add", groups=[[key] for key in self.keys[2:]])
+        job = await self.wait()
+        saved = await self.request("PATCH", id=job["id"], mode="add", ids=self.keys[3:1:-1],
+                                   afterItemId=first["id"])
+        self.assertEqual([item["sourceId"] for item in saved["items"]],
+                         [first["sourceId"], *self.keys[2:4], last["sourceId"]])
+
     async def test_removal_preserves_originals_other_copies_and_can_restore(self):
         folder = media.create_folder(self.project, {"name": "Night"})
         items = media.add_items(self.project, self.sources, folder["id"])["items"]

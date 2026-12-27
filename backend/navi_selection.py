@@ -105,7 +105,8 @@ def apply(project, library, job, body):
     else:
         # Re-resolve only approved, local, content-addressed photos in proposal order.
         photos = [shoot_jobs.library_photo(library, pick["id"]) for pick in job.picks if pick["id"] in chosen]
-        media.add_items(project, photos, body.get("folderId"), expected_revision=job.revision)
+        media.add_items(project, photos, body.get("folderId"), after_item_id=body.get("afterItemId"),
+                        expected_revision=job.revision)
 
 
 class Selector(shoot.VisualSession):
