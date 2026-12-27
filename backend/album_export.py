@@ -90,6 +90,52 @@ def figure(item: dict, source: str, poster: str | None = None, size="") -> str:
     return f'<figure class="{style}" data-fotofiks-id="{media_id}">{media}{caption(item)}</figure>'
 
 
+def album_count(items, design, nb):
+    count = len(items)
+    if not design:
+        noun = "item" if count == 1 else "items"
+    else:
+        noun = "photo" if count == 1 else "photos"
+        if any(item["kind"] == "video" for item in items):
+            noun = "items"
+        if nb:
+            noun = {"items": "elementer", "photo": "bilde", "photos": "bilder"}[noun]
+    return f"{count} {noun}"
+
+
+def spread_layout(group):
+    layout = group[0].get("layout")
+    if layout in ("panorama", "opener", "feature", "details") and len(group) == album_book.SIZES[layout]:
+        return layout
+    return ""
+
+
+def book_layout(project: Path) -> dict:
+    """Only saved book structure and text. Images and captions stay in Turprep."""
+    text = {}
+    items, cover = project_media.album_contents(project, text=text)
+    if not items:
+        raise HTTPException(400, "Add photos before exporting the layout.")
+    design = album_book.theme(items)
+    nb = any(item.get("language") == "nb" for item in items)
+    pages = []
+    for group in album_book.spreads(items):
+        for index, item in enumerate(group):
+            first = design and index == 0
+            chapter = item.get("chapter", "") if first else ""
+            pages.append(dict(
+                id=item["id"], style=item["style"] if item["style"] in STYLES else "classic",
+                span=len(group) if first else 0, layout=spread_layout(group) if first else "",
+                chapter=chapter, description=item.get("description", "") if chapter else "",
+            ))
+    return dict(
+        format="fotofiks-book-v1", title=text.get("albumTitle", project_name(project)),
+        introduction=text.get("introduction", ""), cover=cover, items=pages,
+        theme="book " + " ".join(design) if design else "",
+        count="" if text.get("countDisplay") == "hidden" else album_count(items, design, nb),
+    )
+
+
 def gallery(title: str, figures: list[str], cover_url: str | None = None, *, items: list[dict],
             introduction: str = "", editor: bool = False, show_count: bool = True) -> str:
     design = album_book.theme(items)
@@ -99,13 +145,7 @@ def gallery(title: str, figures: list[str], cover_url: str | None = None, *, ite
         palette, typography = design
         classes = f"book {palette} {typography}"
     if design:
-        count = len(items)
-        noun = "photo" if count == 1 else "photos"
-        if any(item["kind"] == "video" for item in items):
-            noun = "items"
-        if nb:
-            noun = {"items": "elementer", "photo": "bilde", "photos": "bilder"}[noun]
-        summary = f'<p>{count} {noun}</p>'
+        summary = f'<p>{album_count(items, design, nb)}</p>'
         blocks = []
         chapter = 0
         offset = 0
@@ -116,14 +156,13 @@ def gallery(title: str, figures: list[str], cover_url: str | None = None, *, ite
                 if description := group[0].get("description"):
                     blocks.append(f'<div class="description">{escape(description)}</div>')
             end = offset + len(group)
-            layout = group[0].get("layout")
-            modifier = f" {layout}" if layout in ("panorama", "opener", "feature", "details") and len(group) == album_book.SIZES[layout] else ""
+            layout = spread_layout(group)
+            modifier = f" {layout}" if layout else ""
             blocks.append(f'<div class="spread spread-{len(group)}{modifier}">' + "".join(figures[offset:end]) + "</div>")
             offset = end
         body = "".join(blocks)
     elif figures:
-        label = "item" if len(figures) == 1 else "items"
-        summary = f"<p>{len(figures)} {label}</p>"
+        summary = f"<p>{album_count(items, design, nb)}</p>"
         body = '<div class="gallery">' + "\n".join(figures) + "</div>"
     else:
         summary = ""

@@ -175,3 +175,11 @@ Choose full quality or smaller previews, then **Prepare daily ZIPs**. Download e
 Save your edits in the album preview, then choose **Sync Turprep captions** in the project Album panel. Keep Fotofiks open on localhost or 127.0.0.1. In the Turprep tab, sign in as the owner, choose the existing trip, review the differences and **Save selected**. If sign-in takes you away from the review, reopen it from Fotofiks.
 
 This sends a snapshot of saved photo and video titles, captions and project item IDs to the Turprep tab. Chapter starts use the same formatting as daily exports. Clearing text in Fotofiks can clear it in Turprep when you select that change. Items without a unique matching Fotofiks ID are skipped. The sync leaves files, dates, order, comments and publication settings alone. It does not update album headings or introductions. Run it again after further edits.
+
+### Original layout in Turprep
+
+After saving album edits, choose **Save Turprep layout**. In Turprep open the trip settings,
+choose **Fotobok → Velg oppsett** and select `fotofiks-layout.json`. The layout uses the saved
+cover, book text, theme, order and spreads. It contains project item IDs and no photo files.
+Use the private preview before saving for followers. Use **Sync Turprep captions** separately
+for changed photo titles or captions. Export a fresh layout after changing chapters or page design.

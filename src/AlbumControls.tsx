@@ -1,3 +1,4 @@
+import BookLayout from './BookLayout'
 import TurprepCaptions from './TurprepCaptions'
 import TurprepExport from './TurprepExport'
 import { useEffect, useRef, useState } from 'react'
@@ -211,6 +212,7 @@ export default function AlbumControls({ project, hasItems, disabled, revision, o
         </button>
         <TurprepCaptions key={base} base={base} disabled={disabled || !hasItems}/>
         <TurprepExport key={base + revision} base={base} disabled={disabled || !hasItems || busy} revision={revision}/>
+        <BookLayout key={base + '-book'} base={base} disabled={disabled || !hasItems}/>
       </div>
       <dialog className={`album-dialog${viewingPhoto ? ' album-dialog--photo' : ''}`} ref={dialog}
         aria-labelledby="album-dialog-title" onCancel={event => { event.preventDefault(); close() }} onClose={() => {
