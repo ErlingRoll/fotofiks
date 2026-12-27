@@ -91,7 +91,7 @@ def figure(item: dict, source: str, poster: str | None = None, size="") -> str:
 
 
 def gallery(title: str, figures: list[str], cover_url: str | None = None, *, items: list[dict],
-            introduction: str = "", editor: bool = False) -> str:
+            introduction: str = "", editor: bool = False, show_count: bool = True) -> str:
     design = album_book.theme(items)
     nb = any(i.get("language") == "nb" for i in items)
     classes = ""
@@ -128,6 +128,9 @@ def gallery(title: str, figures: list[str], cover_url: str | None = None, *, ite
     else:
         summary = ""
         body = '<p class="empty">Add photos or videos to see your album here.</p>'
+    if summary and not show_count:
+        # Keep the localized count available to turn back on in the editor only.
+        summary = summary.replace("<p>", "<p hidden>") if editor else ""
     cover = ''
     if cover_url:
         url = escape(cover_url, quote=True)
@@ -163,7 +166,8 @@ def album_preview(project: Path, *, editor: bool = False) -> HTMLResponse:
     ]
     return HTMLResponse(gallery(text.get("albumTitle", project_name(project)), figures,
                                 f'{base}/{cover_id}' if cover_id else None, items=items,
-                                introduction=text.get("introduction", ""), editor=editor), headers=ALBUM_SECURITY)
+                                introduction=text.get("introduction", ""), editor=editor,
+                                show_count=text.get("countDisplay") != "hidden"), headers=ALBUM_SECURITY)
 
 
 def album_asset(project: Path, asset_id: str) -> FileResponse:
@@ -177,6 +181,7 @@ class ExportJob:
     project: Path
     quality: str
     introduction: str = ""
+    show_count: bool = True
     total: int = 0
     completed: int = 0
     state: str = "queued"
@@ -274,7 +279,8 @@ def write_archive(
                 raise HTTPException(error.status_code, f'{item["name"]}: {error.detail}') from error
             with JOBS_LOCK:
                 job.completed = index
-        archive.writestr("index.html", gallery(title, figures, cover_url, items=items, introduction=job.introduction))
+        archive.writestr("index.html", gallery(title, figures, cover_url, items=items,
+                                                introduction=job.introduction, show_count=job.show_count))
         if album_book.theme(items) and all(item["kind"] == "image" for item in items):
             target = folder / "book.pdf"
             album_book.write_pdf(archive, target, title, items, cover_id, media, introduction=job.introduction)
@@ -324,6 +330,7 @@ def start_export(project: Path, *, quality: str = "full") -> JSONResponse:
                 raise HTTPException(400, "Add at least one photo or video before exporting.")
             title = text.get("albumTitle", project_name(project))
             job.introduction = text.get("introduction", "")
+            job.show_count = text.get("countDisplay") != "hidden"
             filename = re.sub(r'[<>:"/\\|?*]', "-", title).strip(" .") or "Fotofix"
             suffix = "-album-preview.zip" if quality == "preview" else "-album.zip"
             job.filename = f"{filename}{suffix}"

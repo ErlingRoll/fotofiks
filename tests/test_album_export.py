@@ -64,6 +64,8 @@ class AlbumExportTests(unittest.TestCase):
                          ([project_media.display_item(original | changes)], key))
         self.assertIn(b"album:save", album_export.album_preview(self.project, editor=True).body)
         html = album_export.album_preview(self.project).body.decode()
+        self.assertIn("<p>1 bilde</p>", html)
+        save(self.project, dict(field="countDisplay", previous="shown", value="hidden"))
         job_id = self.start_job("preview")
         save(self.project, dict(field="albumTitle", previous="Vår & sommer", value="Høst"))
         save(self.project, dict(itemId=key, field="caption", previous="Kongle", value=""))
@@ -73,6 +75,7 @@ class AlbumExportTests(unittest.TestCase):
                 for label in ("Vår &amp; sommer", "Fra nord til sør", "Skogen", "Ved &lt;vannet&gt;", "Furu", "Kongle"):
                     self.assertIn(label, page)
                 self.assertNotIn("album:save", page)
+            self.assertNotIn(b"1 bilde", archive.read("index.html"))
             pdf = archive.read("book.pdf")
             self.assertIn(b"/Count 3", pdf)
             if shutil.which("pdftotext"):
@@ -82,6 +85,30 @@ class AlbumExportTests(unittest.TestCase):
         refreshed = album_export.album_preview(self.project).body.decode()
         self.assertIn("Høst", refreshed)
         self.assertNotIn("Kongle", refreshed)
+
+    def test_count_visibility_is_local_reversible_and_frozen_for_export(self):
+        source = self.root / "garden.jpg"
+        Image.new("RGB", (120, 100), "green").save(source)
+        project_media.add_items(self.project, [(
+            dict(id="leaf", kind="image", name=source.name, extension=".jpg", size=source.stat().st_size), source
+        )])
+        before = project_media.album_contents(self.project)
+        summary = b"<p>1 item</p>"
+        self.assertIn(summary, album_export.album_preview(self.project).body)
+        edit = dict(field="countDisplay", previous="shown", value="hidden")
+        save = project_media.save_album_text
+        with self.assertRaises(HTTPException):
+            save(self.project, edit | {"value": "no"})
+        save(self.project, edit)
+        self.assertNotIn(summary, album_export.album_preview(self.project).body)
+        self.assertIn(b"<p hidden>1 item</p>", album_export.album_preview(self.project, editor=True).body)
+        job = self.start_job("preview")
+        save(self.project, dict(field="countDisplay", previous="hidden", value="shown"))
+        self.assertIn(summary, album_export.album_preview(self.project).body)
+        self.assertEqual(project_media.album_contents(self.project), before)
+        self.wait_for_job(job)
+        with ZipFile(album_export.download_export(self.project, job).path) as archive:
+            self.assertNotIn(b"1 item", archive.read("index.html"))
 
     def test_text_conflicts_validation_and_retry(self):
         save = project_media.save_album_text

@@ -16,6 +16,16 @@
 
   const styles = document.createElement('style');
   styles.textContent = `
+    .album-count:not([hidden]) {
+      display: inline-flex;
+      align-items: center;
+      gap: .55rem;
+      cursor: pointer;
+      font: 500 .9rem/1.4 system-ui, sans-serif;
+      padding: .65rem .75rem;
+      color: var(--ink, inherit);
+    }
+    .album-count input { width: 1.1rem; height: 1.1rem; margin: 0; accent-color: #7751ad; }
     .album-field {
       display: block;
       min-width: 0;
@@ -80,7 +90,10 @@
     finish = '';
     error = message;
     field.input.setAttribute('aria-invalid', 'true');
-    for (const { input } of fields) input.readOnly = false;
+    for (const { input } of fields) {
+      input.disabled = false;
+      input.readOnly = false;
+    }
     if (leaving) field.input.focus();
     status();
   }
@@ -101,6 +114,7 @@
     const { field, value } = history.pop();
     last = null;
     field.draft = field.input.value = value;
+    field.syncCount?.();
     field.input.focus();
     field.input.scrollIntoView({ block: 'nearest' });
     changed(field);
@@ -141,10 +155,38 @@
     };
   }
 
+  function addCount(summary) {
+    const label = document.createElement('label');
+    label.className = 'album-count';
+    const input = document.createElement('input');
+    input.type = 'checkbox';
+    input.value = summary.hidden ? 'hidden' : 'shown';
+    label.append(input, document.querySelector('figure video') ? 'Show item count' : 'Show photo count');
+    summary.before(label);
+    const field = {
+      host: label, input, key: 'countDisplay', previous: input.value, draft: input.value,
+      syncCount() {
+        input.checked = input.value === 'shown';
+        summary.hidden = !input.checked;
+      },
+    };
+    fields.push(field);
+    input.onchange = () => {
+      history.push({ field, value: field.draft });
+      last = null;
+      field.draft = input.value = input.checked ? 'shown' : 'hidden';
+      field.syncCount();
+      changed(field);
+      save();
+    };
+  }
+
   function buildFields() {
     const header = document.querySelector('header');
     const title = header.querySelector('h1');
     add(title, 'albumTitle', 'Album title', 120);
+    const summary = header.querySelector('p');
+    if (summary) addCount(summary);
     let intro = header.querySelector('.introduction');
     if (!intro) {
       intro = document.createElement('div');
@@ -184,6 +226,12 @@
       const { host, input, number, previous } = field;
       input.readOnly = false;
       field.draft = input.value = previous;
+      if (field.syncCount) {
+        input.disabled = false;
+        field.syncCount();
+        host.hidden = !active;
+        continue;
+      }
       host.hidden = !active && !previous;
       host.replaceChildren(...(number ? [number] : []), active ? input : previous);
     }
@@ -204,7 +252,10 @@
 
   function requestFinish(action) {
     finish = action;
-    for (const { input } of fields) input.readOnly = true;
+    for (const { input } of fields) {
+      if (input.type === 'checkbox') input.disabled = true;
+      else input.readOnly = true;
+    }
     error = '';
     save();
   }

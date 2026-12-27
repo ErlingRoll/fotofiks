@@ -120,21 +120,23 @@ def read_album_text(database: sqlite3.Connection) -> dict:
 def save_album_text(project: Path, body: dict) -> dict:
     """Compare just the edited field so parallel edits to unrelated fields are safe."""
     field, item_id = body.get("field"), body.get("itemId")
-    limits = {"albumTitle": 120, "introduction": 2000, "chapter": 120,
+    limits = {"countDisplay": 6, "albumTitle": 120, "introduction": 2000, "chapter": 120,
               "description": 1000, "title": 120, "caption": 1000}
     if (not isinstance(field, str) or field not in limits or "value" not in body
             or not isinstance(body.get("previous"), str)):
         raise HTTPException(400, "Choose an album text field to change.")
-    header = field in ("albumTitle", "introduction")
+    header = field in ("albumTitle", "introduction", "countDisplay")
     if (header and item_id is not None) or (not header and not isinstance(item_id, str)):
         raise HTTPException(400, "Choose the correct album text field.")
     value = read_text({field: body["value"]}, field, limits[field])
+    if field == "countDisplay" and value not in ("shown", "hidden"):
+        raise HTTPException(400, "Choose whether to show the album count.")
     if field in ("albumTitle", "chapter") and (not value or "\n" in value):
         raise HTTPException(400, "Enter a heading on a single line.")
     with transaction(project) as database:
         if header:
             default = project_edits.read_record(project / "project.json")["name"] if field == "albumTitle" else ""
-            current = read_album_text(database).get(field, default)
+            current = read_album_text(database).get(field, "shown" if field == "countDisplay" else default)
         else:
             item = load_item(database, item_id)
             if field in ("chapter", "description") and not item.get("chapter"):
