@@ -144,14 +144,18 @@ def card_media(card: SdCard, extensions: set[str]) -> list[dict]:
                 if relative.suffix.lower() not in extensions:
                     continue
                 try:
-                    media_file(card, relative.as_posix())
+                    _, info = media_entry(card, relative.as_posix())
                 except (OSError, ValueError):
                     continue
-                files.append({"name": name, "path": relative.as_posix()})
+                files.append({"name": name, "path": relative.as_posix(), "size": info.st_size})
     return sorted(files, key=lambda file: file["path"].casefold())
 
 
 def media_file(card: SdCard, relative: str) -> Path:
+    return media_entry(card, relative)[0]
+
+
+def media_entry(card: SdCard, relative: str) -> tuple[Path, os.stat_result]:
     parts = tuple(relative.split("/"))
     if any(
         not part or part.endswith((".", " ")) or any(char in part for char in '\\:<>"|?*\0')
@@ -167,4 +171,4 @@ def media_file(card: SdCard, relative: str) -> Path:
     path, info = checked_path(card.root, parts)
     if not stat.S_ISREG(info.st_mode):
         raise ValueError("Choose a file on the SD card.")
-    return path
+    return path, info

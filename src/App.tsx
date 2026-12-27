@@ -46,7 +46,8 @@ type ImportProgress = { message: string } | {
 
 interface ImportSource {
   name: string
-  copy: () => Promise<ImportResponse>
+  size: number
+  copy: (checkFirst: boolean) => Promise<ImportResponse>
 }
 
 interface ImportResult {
@@ -616,22 +617,42 @@ export default function App() {
     setResult(null)
     if (message) setProgress({ message })
     const summary: ImportResult = { added: 0, duplicates: 0, skipped, failures: [] }
+    const sizes = new Set(files.map((file) => file.size))
+    const known = new Set(files.map((file) => file.id))
     let previewedNewItem = false
+    const pending: MediaItem[] = []
+    function flush() {
+      if (!pending.length) return
+      const batch = pending.splice(0)
+      setFiles((current) => mergeMedia(current, batch))
+    }
+    let timer: ReturnType<typeof setTimeout> | undefined
     try {
       const sources = await load()
       if (!sources.length && message) summary.note = 'No supported photos or videos found on this card.'
-      for (const [index, source] of sources.entries()) {
-        setProgress({ completed: index, total: sources.length, filename: source.name })
+      // Show the first file immediately, then coalesce fast results. A timer
+      // keeps the filename accurate even when the next file takes a long time.
+      let index = 0
+      function update() {
+        timer = undefined
+        flush()
+        setProgress({ completed: index, total: sources.length, filename: sources[index].name })
+      }
+      for (; index < sources.length; index++) {
+        const source = sources[index]
+        if (index === 0) update()
+        else if (timer === undefined) timer = setTimeout(update, 200)
         try {
-          const { item, duplicate } = await source.copy()
-          setFiles((current) => duplicate && current.some(({ id }) => id === item.id)
-            ? current
-            : mergeMedia(current, [item]))
+          const { item, duplicate } = await source.copy(sizes.has(source.size))
+          if (!duplicate || !known.has(item.id)) pending.push(item)
+          known.add(item.id)
+          sizes.add(item.size)
           if (duplicate) {
             summary.duplicates += 1
           } else {
             summary.added += 1
             if (!previewedNewItem && item.folderId === activeLibraryFolder.current) {
+              flush()
               setSelectedId(item.id)
               previewedNewItem = true
             }
@@ -645,6 +666,8 @@ export default function App() {
     } catch (error) {
       summary.failures.push(error instanceof Error ? error.message : 'Could not read the import source.')
     } finally {
+      clearTimeout(timer)
+      flush()
       importing.current = false
       setProgress(null)
       setResult(summary)
@@ -657,14 +680,16 @@ export default function App() {
     const supported = files.filter(isMediaFile)
     void importSources(async () => supported.map((file) => ({
       name: file.name,
-      copy: () => importMedia(file, destination),
+      size: file.size,
+      copy: (checkFirst) => importMedia(file, destination, checkFirst),
     })), files.length - supported.length)
   }
 
   function importSdCard(card: SdCard) {
     void importSources(async () => (await listCardFiles(card.id)).map((file) => ({
       name: file.name,
-      copy: () => importCardFile(card.id, file, folderId),
+      size: file.size,
+      copy: (checkFirst) => importCardFile(card.id, file, folderId, checkFirst),
     })), 0, 'Reading SD card…')
   }
 

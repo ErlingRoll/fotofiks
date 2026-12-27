@@ -51,7 +51,31 @@ export async function listMedia(): Promise<MediaItem[]> {
   return response.json()
 }
 
-export async function importMedia(file: File, folderId: string | null): Promise<ImportResponse> {
+// Web Crypto needs a complete buffer. Stream larger files as usual, and
+// keep imports working in browsers without Web Crypto (e.g. plain HTTP).
+async function fileDigest(file: File) {
+  if (file.size > 64 * 1024 * 1024 || !globalThis.crypto?.subtle) return null
+  try {
+    const digest = await crypto.subtle.digest('SHA-256', await file.arrayBuffer())
+    return Array.from(new Uint8Array(digest), (byte) => byte.toString(16).padStart(2, '0')).join('')
+  } catch {
+    return null
+  }
+}
+
+export async function importMedia(file: File, folderId: string | null, checkFirst: boolean): Promise<ImportResponse> {
+  if (checkFirst) {
+    const digest = await fileDigest(file)
+    if (digest) {
+      const check = new URLSearchParams({ digest })
+      if (folderId) check.set('folderId', folderId)
+      const response = await fetch(`/api/media/check?${check}`, { method: 'POST' })
+      if (response.ok) {
+        const existing: ImportResponse | null = await response.json()
+        if (existing?.duplicate && existing.item.id === digest) return existing
+      }
+    }
+  }
   const query = new URLSearchParams({ name: file.name })
   if (folderId) query.set('folderId', folderId)
   const response = await fetch(`/api/media?${query}`, {

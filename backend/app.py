@@ -55,7 +55,9 @@ VIDEOS = {
 
 
 def jpeg_preview(image: Image.Image, path: Path, size: int) -> None:
+    # Let Pillow downsample JPEGs during decoding before any operation loads all pixels.
     image.thumbnail((size, size))
+    ImageOps.exif_transpose(image, in_place=True)
     image.convert("RGB").save(path, "JPEG", quality=88)
 
 
@@ -127,7 +129,7 @@ def save_import(staged: Path, item_id: str, name: str, extension: str, size: int
     if kind == "image" and preview.is_file():
         try:
             with Image.open(preview) as image:
-                jpeg_preview(ImageOps.exif_transpose(image), thumbnail, 240)
+                jpeg_preview(image, thumbnail, 240)
         except (OSError, ValueError, Image.DecompressionBombError):
             thumbnail.unlink(missing_ok=True)
 
@@ -294,11 +296,33 @@ def import_staging():
 def import_result(staged: Path, digest: str, name: str, extension: str, size: int, folder_id: str | None) -> JSONResponse:
     if size == 0:
         raise HTTPException(400, "This file is empty.")
-    item = save_import(staged, digest, name, extension, size, folder_id)
+    return import_response(save_import(staged, digest, name, extension, size, folder_id))
+
+
+def import_response(item: dict) -> JSONResponse:
+    digest = item["item"]["id"]
     labels = organization.media_metadata(LIBRARY, digest) if item["duplicate"] else {}
     placements = library_folders.placements(LIBRARY, item_id=digest) if item["duplicate"] else {}
     item["item"] = library_item(item["item"], labels, placements)
     return JSONResponse(item, status_code=200 if item["duplicate"] else 201)
+
+
+def existing_import(digest: str, folder_id: str | None) -> JSONResponse | None:
+    # Confirm against the current library, even if a browser tab still has a deleted item.
+    with library_folders.write_transaction(LIBRARY) as database:
+        library_folders.require_folder(LIBRARY, folder_id, database=database)
+        try:
+            item = read_item(LIBRARY / digest)
+        except FileNotFoundError:
+            return None
+    return import_response({"item": item, "duplicate": True})
+
+
+def check_import(request: Request) -> JSONResponse:
+    digest = request.query_params.get("digest", "")
+    if not re.fullmatch(r"[0-9a-f]{64}", digest):
+        raise HTTPException(400, "Invalid file digest.")
+    return existing_import(digest, request.query_params.get("folderId")) or JSONResponse(None)
 
 
 async def import_media(request: Request) -> JSONResponse:
@@ -379,21 +403,29 @@ def import_sd_media(request: Request) -> JSONResponse:
         raise HTTPException(415, "This file format is not supported.")
 
     folder_id = library_folders.require_folder(LIBRARY, request.query_params.get("folderId"))
-    with import_staging() as staged:
-        original = staged / f"original{extension}"
-        digest = hashlib.sha256()
-        total = 0
-        try:
-            with source.open("rb") as input_file, original.open("wb") as output:
-                while chunk := input_file.read(1024 * 1024):
-                    digest.update(chunk)
-                    output.write(chunk)
-                    total += len(chunk)
-        except OSError as error:
-            LOG.warning("Could not copy an SD card file.", exc_info=True)
-            raise HTTPException(409, "Could not copy this file. Check the card connection and available disk space.") from error
+    try:
+        with source.open("rb") as input_file:
+            if request.query_params.get("checkFirst") == "1":
+                # A matching size is only a hint. Verify every byte before skipping
+                # a copy, then hash the actual staged bytes as usual on a miss.
+                candidate = hashlib.file_digest(input_file, "sha256").hexdigest()
+                existing = existing_import(candidate, folder_id)
+                if existing is not None:
+                    return existing
+                input_file.seek(0)
 
-        return import_result(staged, digest.hexdigest(), source.name, extension, total, folder_id)
+            with import_staging() as staged:
+                digest = hashlib.sha256()
+                total = 0
+                with (staged / f"original{extension}").open("wb") as output:
+                    while chunk := input_file.read(1024 * 1024):
+                        digest.update(chunk)
+                        output.write(chunk)
+                        total += len(chunk)
+                return import_result(staged, digest.hexdigest(), source.name, extension, total, folder_id)
+    except OSError as error:
+        LOG.warning("Could not copy an SD card file.", exc_info=True)
+        raise HTTPException(409, "Could not copy this file. Check the card connection and available disk space.") from error
 
 
 def media_directory(item_id: str) -> Path:
@@ -729,6 +761,7 @@ async def http_error(_request: Request, error: HTTPException) -> JSONResponse:
 routes = [
     Route("/api/media", list_media),
     Route("/api/media", import_media, methods=["POST"]),
+    Route("/api/media/check", check_import, methods=["POST"]),
     Route("/api/media", delete_library_media, methods=["DELETE"]),
     Route("/api/media/folders", list_library_folders),
     Route("/api/media/folders", create_library_folder, methods=["POST"]),

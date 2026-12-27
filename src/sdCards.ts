@@ -15,6 +15,7 @@ export interface ConnectedCards {
 interface CardFile {
   name: string
   path: string
+  size: number
 }
 
 export class SdCardDisconnectedError extends Error {
@@ -35,8 +36,9 @@ export async function listCardFiles(cardId: string): Promise<CardFile[]> {
   return readResponse(await fetch(url, { cache: 'no-store' }), 'Could not find files on the SD card.')
 }
 
-export async function importCardFile(cardId: string, file: CardFile, folderId: string | null): Promise<ImportResponse> {
+export async function importCardFile(cardId: string, file: CardFile, folderId: string | null, checkFirst: boolean): Promise<ImportResponse> {
   const query = new URLSearchParams({ path: file.path })
+  if (checkFirst) query.set('checkFirst', '1')
   if (folderId) query.set('folderId', folderId)
   const response = await fetch(`/api/sd-cards/${encodeURIComponent(cardId)}/import?${query}`, {
     method: 'POST',
