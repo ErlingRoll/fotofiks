@@ -166,7 +166,7 @@ export default function AlbumUpdate({ project, items, coverItemId, disabled, onA
           </label>
           <p>Navi keeps your photos in order and preserves edits, captions and cover. She places new photos between spreads by capture time, then reviews the result.</p>
           <p>Navi groups additions by day or place. She leaves captions blank unless she can identify a place.</p>
-          <p className="navi-hint">This project’s Navi chat receives selected previews, detail crops, capture times, style, text and nearby album pages. Unchecked imports stay available for later.</p>
+          <p className="navi-hint">This project’s Navi chat receives selected previews, detail crops, capture times, style, text, nearby album pages and edited previews of similar album photos to check for repeats. Unchecked imports stay available for later.</p>
         </> : <>
           <h3>No new photos to review</h3>
           <p>Import photos into the Library, then open this update again. Older photos are available through Select with Navi.</p>

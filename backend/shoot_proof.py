@@ -130,19 +130,28 @@ def paste(canvas, path, left, top, width, height):
         canvas.paste(image, (left + (width - image.width) // 2, top + (height - image.height) // 2))
 
 
-def sheet(frames: list[Frame], mode: str) -> dict:
+def sheet(frames: list[Frame], mode: str, *, references=None) -> dict:
     review = mode == "review"
     wide = mode in ("review", "develop", "zoom")
-    columns = 1 if wide else min(6, ceil(sqrt(len(frames))))
-    width, height = (1540, 420) if wide else (min(560, 1980 // columns), 384 if len(frames) <= 16 else 220)
-    rows = ceil(len(frames) / columns)
+    cells = []
+    for frame in frames:
+        cells.append((frame, None))
+        if references and frame.number in references:
+            cells.append((frame, references[frame.number]))
+    columns = 1 if wide else min(6, ceil(sqrt(len(cells))))
+    width, height = (1540, 420) if wide else (min(560, 1980 // columns), 384 if len(cells) <= 16 else 220)
+    rows = ceil(len(cells) / columns)
     if rows * height > 2060:
         height = 2060 // rows
     grid = Image.new("RGB", (width * columns, height * rows), navi_preview.BACKGROUND)
     draw = ImageDraw.Draw(grid)
-    for index, frame in enumerate(frames):
+    for index, (frame, existing) in enumerate(cells):
         x, y = index % columns * width, index // columns * height
         name = f'{frame.number}    {frame.source["extension"][1:].upper()}'
+        if existing:
+            draw.text((x + 8, y + 3), f"Existing for {frame.number}", fill="#ffc581", font_size=19)
+            paste(grid, existing, x, y + 28, width - 6, height - 32)
+            continue
         draw.text((x + 8, y + 3), name, fill="white", font_size=19)
         if wide:
             kinds = ["before", "after", "after-detail"] if review else [

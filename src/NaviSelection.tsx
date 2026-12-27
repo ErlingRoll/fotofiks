@@ -226,7 +226,8 @@ export default function NaviSelection({ project, items, coverItemId, all, visibl
         {!removing && <label className="shoot-limit">Maximum photos
           <input className="field" type="number" min={1} disabled={busy} value={limit} placeholder="Unlimited" onChange={e => setLimit(e.target.value)} />
         </label>}
-        <p className="navi-hint">This project’s Navi chat receives your brief, style and numbered previews of {count(available)} in batches.
+        <p className="navi-hint">This project’s Navi chat receives your brief, style and numbered previews of {count(available)} in batches.{' '}
+          {!removing && copies.length > 0 && 'For close matches, Navi also sees the edited project preview to check for repeats. '}
           You’ll review her picks before anything changes.</p>
       </div> : !error && <div role="status" className="navi-content">Checking selection…</div>}
       {offline && <p role="status" className="navi-hint px-4 pb-2">Reconnecting to Fotofiks…</p>}

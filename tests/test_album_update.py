@@ -84,6 +84,18 @@ class AlbumUpdateTest(unittest.IsolatedAsyncioTestCase):
         await shoot_jobs.selecting.task
         return (await self.request())["job"]
 
+    async def test_existing_repeat_skipped_before_development_and_marked_reviewed(self):
+        old = media.original_path(self.project, self.items[0])
+        picture = Image.linear_gradient("L").resize((240, 180)).convert("RGB")
+        picture.save(old, quality=95)
+        picture.save(self.files[4][1], quality=80)
+        job = await self.start([[self.keys[4]]])
+        self.assertEqual(job["state"], "ready", job["error"])
+        self.assertEqual((job["picks"], job["reviewed"], self.prompts), ([], [self.keys[4]], []))
+        await self.request("PATCH", id=job["id"], ids=[])
+        self.assertEqual(media.album_contents(self.project), (self.items, self.cover))
+        self.assertEqual([g[0]["id"] for g in (await self.request())["groups"]], [self.keys[5]])
+
     async def test_merge_between_spreads_preserves_originals_and_new_arrivals(self):
         self.records.extend(dict(self.records[3], id=f"{n:064x}") for n in range(100, 599))
         self.records.append(dict(self.records[5], id="f" * 64, kind="video"))

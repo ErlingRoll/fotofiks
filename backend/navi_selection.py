@@ -13,6 +13,7 @@ from starlette.exceptions import HTTPException
 from starlette.responses import JSONResponse
 
 from .navi_progress import Journal
+from .photo_similarity import AlbumIndex
 from . import navi, navi_plan, navi_style, project_edits, project_media as media, shoot, shoot_jobs, shoot_proof
 
 
@@ -110,6 +111,7 @@ def apply(project, library, job, body):
 class Selector(shoot.VisualSession):
     def __init__(self, job, host, prefs, cover):
         self.cover = cover
+        self.references = {}
         style = {"personal": prefs["notes"], "direction": prefs["direction"]}
         if prefs["learning"]:
             style["choices"] = prefs["lessons"][:6]
@@ -150,10 +152,32 @@ class Selector(shoot.VisualSession):
             'using only eligible photo numbers. Return {"picks":[]} if none. '
             f'Eligible: {list(allowed)}. Readings by photo: {shoot.compact(context)}'
         )
-        image = await local(shoot_proof.sheet, frames, "select")
+        references = {f.number: self.references[f.number] for f in frames if f.number in self.references}
+        if references:
+            rules += (" Compare each numbered candidate with its matching 'Existing for' album preview. "
+                      "Existing photos are locked, never eligible. Reject near duplicates of the same moment, "
+                      "even if sharper, cropped, reframed or with a slight change of pose. Only keep a related "
+                      "scene if it adds a clearly different action or story. If unsure, omit it.")
+        image = await local(shoot_proof.sheet, frames, "select", references=references)
         return await self.ask("Photo review" if review else "Photo selection", rules, image, parse)
 
-    async def select(self, groups, maximum):
+    async def repeated(self, album, versions):
+        # A repeat in either rendering excludes the entire RAW/JPEG capture.
+        # Keep metrics intact so updates can mark the pair reviewed.
+        matches = {}
+        for frame in versions:
+            repeat, reference = await local(album.match, frame)
+            if repeat:
+                return True
+            if reference:
+                matches[frame.number] = reference
+        for frame in versions:
+            if frame.number in matches:
+                self.references[frame.number] = await local(album.reference, matches[frame.number], frame.cache)
+        return False
+
+    async def select(self, groups, maximum, project, items):
+        album = await local(AlbumIndex, self.job, project, items) if self.job.mode == "add" else None
         candidates = []
         reasons = {}
         job = self.job
@@ -161,12 +185,15 @@ class Selector(shoot.VisualSession):
             frames = []
             job.progress("Comparing photos", i * shoot.BATCH, len(groups))
             for j, pair in enumerate(group):
+                versions = []
                 for frame in pair:
                     job.check()
                     try:
-                        frames.append(await local(shoot_proof.analyze, frame))
+                        versions.append(await local(shoot_proof.analyze, frame))
                     except (OSError, ValueError, Image.DecompressionBombError):
                         job.skipped += 1
+                if not album or not await self.repeated(album, versions):
+                    frames.extend(versions)
                 job.progress("Comparing photos", i * shoot.BATCH + j + 1, len(groups))
             picks = await self.compare(frames)
             if picks and job.mode == "remove":
@@ -198,7 +225,7 @@ class Selector(shoot.VisualSession):
         return [{"id": f.source["id"], "reason": reasons[f.number]} for f in candidates]
 
 
-async def run(job, project, library, host, groups, maximum, cover):
+async def run(job, project, library, host, groups, maximum, cover, items):
     try:
         with TemporaryDirectory(dir=project) as temp:
             if job.mode == "add":
@@ -207,7 +234,7 @@ async def run(job, project, library, host, groups, maximum, cover):
                 captures = await local(shoot_jobs.project_sources, project, groups, Path(temp))
             prefs = await local(navi_style.preferences, project)
             chat = navi.ProjectChat(host, project, job._journal)
-            picks = await Selector(job, chat, prefs, cover).select(captures, maximum)
+            picks = await Selector(job, chat, prefs, cover).select(captures, maximum, project, items)
             job.check()
         job.picks, job.state = picks, "ready"
     except HTTPException as error:
@@ -242,7 +269,7 @@ async def start(project, library, body):
         check_idle()
         job.resume()
         shoot_jobs.selecting = job
-        job.task = asyncio.create_task(run(job, project, library, host, inputs["groups"], job.maximum, inputs["cover"]))
+        job.task = asyncio.create_task(run(job, project, library, host, inputs["groups"], job.maximum, inputs["cover"], items))
         return job
     mode = body.get("mode")
     brief = media.read_text(body, "brief", 400) if "brief" in body else ""
@@ -274,7 +301,7 @@ async def start(project, library, body):
                     total=len(groups), revision=media.revision(items, cover), maximum=maximum)
     job._journal = Journal.start(project / ".navi-selection.sqlite3", job, host, {"groups": groups, "cover": protected})
     shoot_jobs.selecting = proposals[project] = job
-    job.task = asyncio.create_task(run(job, project, library, host, groups, maximum, protected))
+    job.task = asyncio.create_task(run(job, project, library, host, groups, maximum, protected, items))
     return job
 
 

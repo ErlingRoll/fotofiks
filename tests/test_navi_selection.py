@@ -7,7 +7,7 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 from unittest.mock import AsyncMock, patch
 
-from PIL import Image
+from PIL import Image, ImageDraw
 from starlette.exceptions import HTTPException
 
 from backend import navi, navi_plan, navi_selection as selection, navi_style, project_edits, project_media as media, shoot_jobs
@@ -69,6 +69,65 @@ class SelectionTest(unittest.IsolatedAsyncioTestCase):
         await shoot_jobs.selecting.task
         self.assertEqual(self.replies, [])
         return (await self.request())["job"]
+
+    def scene(self, index, shift=0, subject=False):
+        picture = Image.new("RGB", (480, 320), "#22557a")
+        pen = ImageDraw.Draw(picture)
+        for x in range(30, 480, 90):
+            pen.rectangle((x + shift, x // 2, x + 60 + shift, 300), fill="#edc466")
+        if subject:
+            pen.ellipse((195, 155, 268, 237), fill="black")
+        picture.save(self.sources[index][1], quality=90)
+
+    async def test_shifted_burst_of_edited_cover_is_skipped_across_folders(self):
+        self.scene(0)
+        self.scene(1, shift=10)
+        folder = media.create_folder(self.project, {"name": "Spring"})
+        cover = media.add_items(self.project, self.sources[:1], folder["id"])["items"][0]
+        media.update_item(self.project, cover["id"], {
+            "adjustments": dict(project_edits.DEFAULT_ADJUSTMENTS, rotation=90)})
+        media.set_cover(self.project, cover["id"])
+        before = media.album_contents(self.project)
+        self.replies = [picks(2), picks(2)]
+        await self.start("add", groups=[[self.keys[1]], [self.keys[2]]], maximum=1)
+        job = await self.wait()
+        self.assertEqual(job["state"], "ready", job["error"])
+        self.assertEqual([pick["id"] for pick in job["picks"]], [self.keys[2]])
+        self.assertTrue(all("Eligible: [2]" in prompt for prompt in self.prompts))
+        self.assertEqual(media.album_contents(self.project), before)
+
+    async def test_changed_subject_gets_locked_edited_reference_in_both_passes(self):
+        self.scene(0)
+        self.scene(1, subject=True)
+        old = media.add_items(self.project, self.sources[:1])["items"][0]
+        media.update_item(self.project, old["id"], {
+            "adjustments": dict(project_edits.DEFAULT_ADJUSTMENTS, rotation=90)})
+        self.replies = [picks(1), picks()]
+        with patch.object(selection.shoot_proof, "sheet", wraps=selection.shoot_proof.sheet) as sheet:
+            await self.start("add", groups=[[self.keys[1]]])
+            job = await self.wait()
+        self.assertEqual(job["state"], "ready", job["error"])
+        self.assertEqual(job["picks"], [])
+        self.assertEqual(len(self.prompts), 2)
+        for call, prompt in zip(sheet.call_args_list, self.prompts):
+            self.assertEqual(list(call.kwargs["references"]), [1])
+            self.assertIn("Existing for", prompt)
+            self.assertIn("Eligible: [1]", prompt)
+            self.assertNotIn("private-", prompt)
+        self.assertFalse(call.kwargs["references"][1].exists())
+
+    async def test_repeat_in_one_format_blocks_both_without_sending(self):
+        self.scene(0)
+        self.scene(2)
+        media.add_items(self.project, self.sources[:1])
+        item, path = self.sources[2]
+        item["extension"] = ".arw"
+        path.rename(path.with_name("raw-preview.jpg"))
+        path.with_name("original.arw").write_bytes(b"RAW placeholder")
+        path.with_name("item.json").write_text(json.dumps(item))
+        await self.start("add", groups=[self.keys[1:3]])
+        job = await self.wait()
+        self.assertEqual((job["state"], job["picks"], self.prompts), ("ready", [], []))
 
     async def test_reopen_selection_recovers_unconfirmed_review_without_another_upload(self):
         with patch.object(navi, "saved_reply", send_to_project), patch.object(navi, "exchange") as exchange:

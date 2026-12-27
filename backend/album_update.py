@@ -163,7 +163,7 @@ async def develop(job, chat, prefs, director, project, library, groups, items, t
     selector.prefix += f"Existing album: {shoot.compact(title)}. Only new imports are eligible. "
     if job.language == "nb":
         selector.prefix += "Explain your choices in Norwegian Bokmål. "
-    selected = await selector.select(captures, None)
+    selected = await selector.select(captures, None, project, items)
     reasons = {row["id"]: row["reason"] for row in selected}
     frames = [f for pair in captures for f in pair if f.source["id"] in reasons]
     reviewed = [f.source["id"] for pair in captures if all(f.metrics for f in pair) for f in pair]
