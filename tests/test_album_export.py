@@ -373,3 +373,30 @@ class TripExportTests(unittest.TestCase):
                     seen.extend(meta['ids'])
                 album_export.release_download(response.job)
             self.assertCountEqual(seen, list(dates))
+
+    def test_large_day_stays_one_full_quality_zip(self):
+        from types import SimpleNamespace
+        from backend import turprep
+        with TemporaryDirectory() as temp:
+            folder = Path(temp)
+            source = folder / "test.jpg"
+            Image.new("RGB", (32, 32), "blue").save(source)
+            photos = [(dict(id=f"{n:032x}", name="test.jpg", kind="image", title="", caption=""), source)
+                      for n in range(3)]
+            job = SimpleNamespace(quality="full", id="f"*32, dates={item["id"]: "2026-12-21" for item, _ in photos})
+
+            def render(archive, folder, row, path, index, *, preview):
+                self.assertFalse(preview)
+                url = f"media/{index:03}.jpg"
+                # A sparse fixture exercises the real archive size without large memory allocations.
+                archive.fp.seek(45 * 1024**2, 1)
+                archive.start_dir = archive.fp.tell()
+                archive.write(path, url)
+                return f'<figure data-fotofiks-id="{row["id"]}"></figure>', url
+
+            days = turprep.write_days(folder, "Test", photos, None, job, render, lambda: None)
+            self.assertEqual(len(days), 1)
+            self.assertGreater(days[0]["size"], 128 * 1024**2)
+            with ZipFile(folder / "2026-12-21.zip") as archive:
+                self.assertEqual(json.loads(archive.comment)["ids"], list(job.dates))
+                self.assertEqual(archive.read("media/003.jpg"), source.read_bytes())

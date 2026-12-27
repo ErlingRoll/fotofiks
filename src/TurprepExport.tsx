@@ -160,7 +160,7 @@ export default function TurprepExport({ base, disabled, revision }: { base: stri
         </div>
         <footer>
           <div className="album-export-status" role={error || job?.error ? 'alert' : 'status'}>
-            {error || job?.error || (busy ? `Preparing · ${job?.completed ?? 0} of ${rows.length}` : job?.days ? 'Ready · Scroll to the top for downloads.' : 'Up to 128 MB and 200 files per day. No PDF.')}
+            {error || job?.error || (busy ? `Preparing · ${job?.completed ?? 0} of ${rows.length}` : job?.days ? 'Ready · Scroll to the top for downloads.' : 'Turprep uploads large days in parts. Up to 200 files per day, 50 MB each. No PDF.')}
           </div>
           {error && <button type="button" className="button button-secondary" onClick={() => setRetry(retry + 1)}>Refresh</button>}
           <select className="field" aria-label="Turprep quality" value={quality} disabled={busy} onChange={e => { setQuality(e.target.value); setJob(undefined) }}>

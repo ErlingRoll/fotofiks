@@ -86,7 +86,5 @@ def write_days(folder, title, snapshot, cover, job, media_writer, progress):
             archive.comment = json.dumps(dict(format="fotofiks-days-v1", date=day, batch=job.id,
                                               ids=[i["id"] for i, _ in entries])).encode()
         size = target.stat().st_size
-        if size > 128 * 1024**2:
-            raise HTTPException(400, f"{day} exceeds 128 MB. Try the smaller preview.")
         days.append(dict(date=day, count=len(entries), size=size))
     return days
