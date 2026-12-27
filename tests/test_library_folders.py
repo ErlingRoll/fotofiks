@@ -106,6 +106,30 @@ class LibraryFoldersTest(unittest.TestCase):
         trashed, = (app.LIBRARY / ".trash").iterdir()
         self.assertTrue((trashed / photo["id"] / "original.png").is_file())
 
+    def test_archive_is_atomic_and_preserves_folder_tags_and_existing_copies(self):
+        folder = app.create_folder({"name": "Island"})["id"]
+        photos = [self.import_photo(color + ".png", color, folder)["item"] for color in ("blue", "green")]
+        ids = [p["id"] for p in photos]
+        projects = app.LIBRARY / ".projects"
+        project = projects / app.project_edits.create_project(projects, "Lake")["id"]
+        copies = app.add_project_items(project, ids)["items"]
+        app.apply_media_labels(ids, "tag", "add", "Lake")
+        before = self.media()
+        for invalid in ({"itemIds": ids, "archived": "false"}, {"itemIds": ids + ["0" * 64], "archived": True}):
+            with self.assertRaises(HTTPException):
+                app.apply_archive(invalid)
+            self.assertEqual(self.media(), before)
+        app.apply_archive({"itemIds": ids, "archived": True})
+        self.assertEqual(app.project_media.list_items(project), copies)
+        self.assertTrue(all(item["archived"] for item in self.media().values()))
+        with self.assertRaises(HTTPException):
+            app.delete_library_entries({"folderId": None}, folder)
+        duplicate = self.import_photo("new-name.png", "blue")
+        self.assertTrue(duplicate["duplicate"])
+        self.assertTrue(duplicate["item"]["archived"])
+        app.apply_archive({"itemIds": ids, "archived": False})
+        self.assertEqual(self.media(), before)
+
     def test_batch_location(self):
         ids = [self.import_photo(color + ".png", color)["item"]["id"] for color in ("blue", "green")]
         point = {"lat": 0, "lng": -12.34}

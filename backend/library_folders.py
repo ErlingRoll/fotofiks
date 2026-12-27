@@ -91,6 +91,24 @@ def insert_folder(database: sqlite3.Connection, parent: str | None, name: object
     return {"id": folder_id, "parentId": parent, "name": name}
 
 
+def archived_ids(library: Path, *, item_id: str | None = None) -> set[str]:
+    if not database_path(library).is_file():
+        return set()
+    with closing(sqlite3.connect(database_path(library))) as db:
+        if not has_table(db, "archived_media"):
+            return set()
+        if item_id is not None:
+            return {item_id} if db.execute("SELECT 1 FROM archived_media WHERE item_id=?", (item_id,)).fetchone() else set()
+        return {row[0] for row in db.execute("SELECT item_id FROM archived_media")}
+
+
+def set_archived(database: sqlite3.Connection, item_ids: list[str], archived: bool) -> None:
+    # Keep files and immutable manifests in place so digest checks still find them.
+    database.execute("CREATE TABLE IF NOT EXISTS archived_media (item_id TEXT PRIMARY KEY)")
+    command = "INSERT OR IGNORE INTO archived_media VALUES (?)" if archived else "DELETE FROM archived_media WHERE item_id=?"
+    database.executemany(command, ((key,) for key in item_ids))
+
+
 def placements(library: Path, *, item_id: str | None = None) -> dict[str, str | None]:
     path = database_path(library)
     if not path.is_file():

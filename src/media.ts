@@ -9,6 +9,7 @@ export interface PhotoPoint {
 }
 
 export interface MediaItem extends MediaLabels {
+  archived?: boolean
   location?: PhotoPoint | null
   id: string
   name: string
@@ -85,6 +86,15 @@ export async function importMedia(file: File, folderId: string | null, checkFirs
   })
 
   return readResponse(response, 'Could not import the file.')
+}
+
+export async function setArchived(itemIds: string[], archived: boolean) {
+  const response = await fetch('/api/media/archive', {
+    method: 'PATCH',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ itemIds, archived }),
+  })
+  if (!response.ok) await readResponse(response, 'Could not update the archive.')
 }
 
 export interface LabelChange {

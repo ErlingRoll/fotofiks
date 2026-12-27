@@ -46,6 +46,22 @@ class ImportTest(unittest.TestCase):
         self.assertEqual(repeat["item"]["name"], "Camera.jpg")
         self.assertEqual(repeat["item"]["tags"], ["Sky"])
 
+    def test_archived_content_survives_repeat_card_import_and_restore(self):
+        Image.new("RGB", (18, 12), "yellow").save(self.photo)
+        original = json.loads(app.import_sd_media(self.request).body)["item"]
+        key = original["id"]
+        app.apply_archive({"itemIds": [key], "archived": True})
+        self.photo.rename(self.photo.with_name("Copy.jpg"))
+        self.request.query_params.update(path="DCIM/Copy.jpg", checkFirst="1")
+        with patch.object(app, "import_staging", side_effect=AssertionError("duplicate copied")):
+            duplicate = json.loads(app.import_sd_media(self.request).body)
+            self.assertEqual(self.check(key), duplicate)
+        self.assertTrue(duplicate["duplicate"])
+        self.assertEqual(duplicate["item"], dict(original, archived=True))
+        self.assertEqual(json.loads(app.list_media(None).body), [duplicate["item"]])
+        app.apply_archive({"itemIds": [key], "archived": False})
+        self.assertEqual(json.loads(app.list_media(None).body), [original])
+
     def test_same_name_and_size_with_changed_bytes_is_new(self):
         self.photo = self.photo.with_suffix(".mp4")
         self.request.query_params.update(path="DCIM/Camera.mp4", checkFirst="1")

@@ -115,7 +115,7 @@ function FolderDialog({ action, folderId, byId, onSubmit, onClose }: {
 
 export default function LibraryExplorer({
   folders, folderId, fileCounts, ready, importing, count, actions, controls, children,
-  onNavigate, onCreated, onMove, onDropImport, onBrowse, onPreview, onAdd, onDelete,
+  onNavigate, onCreated, onMove, onDropImport, onBrowse, onPreview, onAdd, allowFolderDeletion, onDelete,
 }: {
   folders: LibraryFolder[]
   folderId: string | null
@@ -133,6 +133,7 @@ export default function LibraryExplorer({
   onPreview: (itemId: string) => void
   onBrowse: (itemId: string) => void
   onAdd?: (itemId: string) => void
+  allowFolderDeletion: boolean
   onDelete: (target: LibraryDeleteTarget) => Promise<void>
 }) {
   const list = useRef<HTMLDivElement>(null)
@@ -151,9 +152,9 @@ export default function LibraryExplorer({
   const parentId = trail.at(-1)?.parentId ?? null
   const parentName = trail.at(-2)?.name ?? 'Library'
   const menuItemId = menu?.file?.id
-  const menuFolder = subfolders.find((folder) => folder.id === menu?.folderId)
+  const menuFolder = allowFolderDeletion && subfolders.find((folder) => folder.id === menu?.folderId)
   const deleteTarget: LibraryDeleteTarget | undefined = menu?.file ??
-    (menuFolder && { kind: 'folder', id: menuFolder.id, name: menuFolder.name })
+    (menuFolder ? { kind: 'folder', id: menuFolder.id, name: menuFolder.name } : undefined)
 
   useLayoutEffect(() => {
     const element = path.current

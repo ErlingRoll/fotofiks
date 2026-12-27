@@ -40,6 +40,22 @@
   grid-template-columns: repeat(auto-fit, minmax(125px, 1fr));
   gap: 8px;
 }
+.library-visibility {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px 10px;
+  align-items: center;
+  justify-content: space-between;
+  padding: 6px 14px;
+  border-bottom: 1px solid var(--edge);
+  font-size: 12px;
+}
+.library-visibility [role="group"], .library-visibility label { display: flex; align-items: center; gap: 5px; }
+.library-visibility label { cursor: pointer; }
+.library-visibility input { accent-color: var(--color-accent); width: 15px; height: 15px; }
+.library-visibility .library-action { min-height: 30px; padding-inline: 8px; color: var(--color-muted); }
+.library-visibility [aria-pressed="true"] { color: var(--color-accent); }
+.library-visibility span { font-variant-numeric: tabular-nums; }
 .library-bulk {
   display: flex;
   flex-wrap: wrap;
@@ -65,7 +81,7 @@
 }
 .library-empty h2 { font-size: 19px; font-weight: 650; color: var(--ink); }
 .library-empty .button { margin-top: 6px; }
-.library-browser .library-submit { display: flex; justify-content: flex-end; }
+.library-browser .library-submit { display: flex; flex-wrap: wrap; gap: 8px; justify-content: flex-end; }
 .library-browser .library-submit .button { width: auto; }
 .library-browser .sidebar-message { grid-column: 1 / -1; }
 

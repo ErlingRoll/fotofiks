@@ -93,11 +93,12 @@ def read_item(directory: Path) -> dict:
     return json.loads((directory / "item.json").read_text(encoding="utf-8"))
 
 
-def library_item(item: dict, labels: dict, placements: dict) -> dict:
+def library_item(item: dict, labels: dict, placements: dict, archived: set[str]) -> dict:
     item_id = item["id"]
     extension = item["extension"]
     return {
         **item,
+        "archived": item_id in archived,
         **labels.get(item_id, {"albums": [], "tags": []}),
         "folderId": placements.get(item_id, item.get("folderId")),
         "captureKey": capture_key(LIBRARY / item_id / f"original{extension}", Path(item["name"]).stem)
@@ -166,7 +167,8 @@ def media_records():
 def list_media(_request: Request) -> JSONResponse:
     labels = organization.media_metadata(LIBRARY)
     placements = library_folders.placements(LIBRARY)
-    items = [library_item(item, labels, placements) for item in media_records()]
+    archived = library_folders.archived_ids(LIBRARY)
+    items = [library_item(item, labels, placements, archived) for item in media_records()]
     items.sort(key=lambda item: item["importedAt"], reverse=True)
     return JSONResponse(items)
 
@@ -205,6 +207,21 @@ def requested_media_ids(body: dict) -> list[str]:
     if not isinstance(item_ids, list) or not item_ids or not all(isinstance(item_id, str) for item_id in item_ids):
         raise HTTPException(400, "Select at least one file.")
     return list(dict.fromkeys(item_ids))
+
+
+def apply_archive(body: dict) -> None:
+    item_ids = requested_media_ids(body)
+    if type(body.get("archived")) is not bool:
+        raise HTTPException(400, "Choose Archive or Restore.")
+    with library_folders.write_transaction(LIBRARY) as database:
+        for key in item_ids:
+            media_directory(key)
+        library_folders.set_archived(database, item_ids, body["archived"])
+
+
+async def archive_library_media(request: Request) -> Response:
+    await run_in_threadpool(apply_archive, await library_folders.read_payload(request))
+    return Response(status_code=204)
 
 
 def trash_library_entries(database: sqlite3.Connection, folders: list[dict], files: dict) -> None:
@@ -270,6 +287,10 @@ def delete_library_entries(body: dict, target_folder_id: str | None = None) -> d
         files = {item["id"]: placements.get(item["id"], item.get("folderId")) for item in items}
         if target_folder_id is None and any(folder_id != current for folder_id in files.values()):
             raise HTTPException(409, "Only files in the open folder can be deleted.")
+        if library_folders.has_table(database, "archived_media"):
+            if folders and any(key in files for key, in database.execute("SELECT item_id FROM archived_media")):
+                raise HTTPException(409, "This folder contains archived files. Move or restore them before deleting the folder.")
+            library_folders.set_archived(database, list(files), False)
         trash_library_entries(database, folders, files)
         return {"folderIds": [folder["id"] for folder in folders], "itemIds": list(files)}
 
@@ -303,7 +324,8 @@ def import_response(item: dict) -> JSONResponse:
     digest = item["item"]["id"]
     labels = organization.media_metadata(LIBRARY, digest) if item["duplicate"] else {}
     placements = library_folders.placements(LIBRARY, item_id=digest) if item["duplicate"] else {}
-    item["item"] = library_item(item["item"], labels, placements)
+    archived = library_folders.archived_ids(LIBRARY, item_id=digest) if item["duplicate"] else set()
+    item["item"] = library_item(item["item"], labels, placements, archived)
     return JSONResponse(item, status_code=200 if item["duplicate"] else 201)
 
 
@@ -770,6 +792,7 @@ routes = [
     Route("/api/media/folders", list_library_folders),
     Route("/api/media/folders", create_library_folder, methods=["POST"]),
     Route("/api/media/folders/{folder_id}", delete_library_folder, methods=["DELETE"]),
+    Route("/api/media/archive", archive_library_media, methods=["PATCH"]),
     Route("/api/media/folder", move_library_media, methods=["PATCH"]),
     Route("/api/media/location", change_location, methods=["PATCH"]),
     Route("/api/media/labels", change_media_labels, methods=["PATCH"]),

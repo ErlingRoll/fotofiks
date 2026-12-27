@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { checkRange, filterLibrary, initialFilters, orderLibrary } from '../src/libraryView.ts'
+import { checkRange, filterLibrary, initialFilters, isArchived, orderLibrary } from '../src/libraryView.ts'
 
 const items = [
   { id: 'a', tags: [], albums: ['Trip'], versions: [
@@ -24,6 +24,14 @@ test('the RAW companion counts toward project status and total file size', () =>
   assert.deepEqual(matches({ kind: 'raw', membership: 'in' }), ['a'])
   assert.deepEqual(matches({ membership: 'out' }), ['c', 'd'])
   assert.deepEqual(ids(orderLibrary(items, 'size')), ['a', 'c', 'd'])
+})
+
+test('archive applies to both versions even if the companion arrives later', () => {
+  assert.equal(isArchived(items[0]), false)
+  for (const archived of ['a', 'b']) {
+    const pair = { ...items[0], versions: items[0].versions.map(file => ({ ...file, archived: file.id === archived })) }
+    assert.equal(isArchived(pair), true)
+  }
 })
 
 test('sorting respects numeric filenames without changing import order', () => {

@@ -17,6 +17,7 @@ from starlette.responses import JSONResponse, Response
 from . import (album_book, album_sequence, navi, navi_selection, navi_style, project_edits,
                project_media as media, shoot, shoot_jobs, shoot_proof)
 from .capture import capture_key
+from .library_folders import archived_ids
 from .navi_progress import Journal, fingerprint
 from .trip_history import camera_time
 
@@ -63,6 +64,7 @@ def candidates(project, library, records, items):
         else:
             seen = set()
     seen.update(item["sourceId"] for item in items)
+    seen.update(archived_ids(library))
     existing = {identity(i, media.original_path(project, i)) for i in items if i["kind"] == "image"}
     groups = defaultdict(list)
     for photo in records():

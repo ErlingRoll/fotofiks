@@ -1,6 +1,6 @@
 import PhotoLocation from './PhotoLocation'
 import {
-  LuAperture as Aperture, LuArrowDown as ArrowDown, LuArrowDownToLine as ArrowDownToLine,
+  LuArchive as Archive, LuArchiveRestore as Restore, LuAperture as Aperture, LuArrowDown as ArrowDown, LuArrowDownToLine as ArrowDownToLine,
   LuArrowUp as ArrowUp, LuChevronDown as ChevronDown,
   LuCircleAlert as CircleAlert, LuClapperboard as Clapperboard, LuCopyPlus as CopyPlus,
   LuFolderOpen as FolderOpen, LuMaximize2 as Expand, LuCheckCheck as InProject,
@@ -21,12 +21,12 @@ import ShootAlbum from './ShootAlbum'
 import LibraryWorkspace from './LibraryWorkspace'
 import LibraryViewer from './LibraryViewer'
 import { libraryLabels, LibraryFilterControls, MediaOrganization } from './MediaOrganization'
-import { checkRange, filterLibrary, initialFilters, orderLibrary, type LibraryOrder } from './libraryView'
+import { checkRange, filterLibrary, initialFilters, isArchived, orderLibrary, type LibraryOrder } from './libraryView'
 import { ProjectEditPicker, ProjectPicker } from './ProjectControls'
 import SdCardSource from './SdCardSource'
 import {
   acceptedFiles, changeMediaLabels, displayedVersion, formatSize, formatType, groupMedia,
-  importMedia, isMediaFile, listMedia, mergeMedia,
+  importMedia, isMediaFile, listMedia, mergeMedia, setArchived,
   type ImportResponse, type LabelChange, type LibraryItem, type MediaItem,
 } from './media'
 import { readActiveProject, saveActiveProject, type ImageEdit, type Project } from './projects'
@@ -235,6 +235,8 @@ export default function App() {
   const [creatingProject, setCreatingProject] = useState(false)
   const [editorItem, setEditorItem] = useState<ProjectItem | null>(null)
   const [selectedEdit, setSelectedEdit] = useState<ImageEdit | null>(null)
+  const [showArchive, setShowArchive] = useState(false)
+  const [archiving, setArchiving] = useState(false)
   const [filters, setFilters] = useState(initialFilters)
   const [order, setOrder] = useState<LibraryOrder>('newest')
   const [compact, setCompact] = useState(false)
@@ -263,8 +265,11 @@ export default function App() {
   const mutatingProject = useRef(false)
   const projectNotices = useRef(new Set<Id>())
   const activeProjectId = useRef<string | null>(null)
-  const items = useMemo(() => groupMedia(files), [files])
-  const folderFileCounts = useMemo(() => countFolderFiles(folders, files), [folders, files])
+  const allItems = useMemo(() => groupMedia(files), [files])
+  const activeItems = useMemo(() => allItems.filter(item => !isArchived(item)), [allItems])
+  const archivedItems = useMemo(() => allItems.filter(isArchived), [allItems])
+  const items = showArchive ? archivedItems : activeItems
+  const folderFileCounts = useMemo(() => countFolderFiles(folders, items.flatMap(item => item.versions)), [folders, items])
   const labels = useMemo(() => libraryLabels(items), [items])
   const folderItems = useMemo(() => items.filter((item) => item.versions[0].folderId === folderId), [items, folderId])
   const projectSources = useMemo(() => projectItems && new Set(projectItems.map(({ sourceId }) => sourceId)), [projectItems])
@@ -369,8 +374,9 @@ export default function App() {
   }
 
   function viewOriginal(sourceId: string) {
-    const item = items.find(({ versions }) => versions.some(({ id }) => id === sourceId))
+    const item = allItems.find(({ versions }) => versions.some(({ id }) => id === sourceId))
     if (item) {
+      setShowArchive(isArchived(item))
       navigateFolder(item.versions[0].folderId)
       if (!filterLibrary([item], filters, projectSources).length) setFilters(initialFilters)
       setSelectedId(sourceId)
@@ -393,6 +399,41 @@ export default function App() {
     activeLibraryFolder.current = id
     setFolderId(id)
     setSelectedId(null)
+  }
+
+  function switchArchive(open: boolean) {
+    clearSelection()
+    setSelectedId(null)
+    setFilters(initialFilters)
+    setShowArchive(open)
+  }
+
+  // A checked photo can become a project member while Hide already added is on.
+  useEffect(() => {
+    if (filters.membership !== 'out' || !projectSources || !checkedItems.length) return
+    const remaining = checkedItems.filter(item => !item.versions.some(file => projectSources.has(file.id)))
+    if (remaining.length !== checkedItems.length) {
+      setCheckedIds(new Set(remaining.map(item => item.id)))
+      anchor.current = null
+    }
+  }, [filters.membership, projectSources, checkedItems])
+
+  async function archiveSelection() {
+    if (archiving || !editItems.length) return
+    const ids = new Set(editItems.flatMap(item => item.versions.map(file => file.id)))
+    const archived = !showArchive
+    setArchiving(true)
+    try {
+      await setArchived([...ids], archived)
+      setFiles(current => current.map(file => ids.has(file.id) ? { ...file, archived } : file))
+      setCheckedIds(current => new Set([...current].filter(id => !ids.has(id))))
+      anchor.current = null
+      toast.success(`${editItems.length} ${editItems.length === 1 ? 'item' : 'items'} ${archived ? 'archived' : 'restored'}.`)
+    } catch (error) {
+      toast.error(error instanceof Error ? error.message : 'Could not update the archive.')
+    } finally {
+      setArchiving(false)
+    }
   }
 
   async function moveLibraryItem(itemId: string, destination: string | null, useChecked = false) {
@@ -460,6 +501,7 @@ export default function App() {
 
   function chooseProjectMedia() {
     if (photoEditorOpen && working) return
+    if (showArchive) switchArchive(false)
     setBulkMode(true)
     openLibrary()
   }
@@ -614,6 +656,7 @@ export default function App() {
 
   async function importSources(load: () => Promise<ImportSource[]>, skipped: number, message?: string) {
     if (importing.current) return
+    if (showArchive) switchArchive(false)
     importing.current = true
     setResult(null)
     if (message) setProgress({ message })
@@ -726,7 +769,7 @@ export default function App() {
 
   const selectWithNavi = view === 'project' && project && projectItems && (
     <NaviSelection key={project.id} project={project} items={projectItems} coverItemId={coverItemId}
-      all={items} visible={visibleItems} checked={checkedItems} folder={tree.find(entry => entry.id === destination)}
+      all={activeItems} visible={showArchive ? [] : visibleItems} checked={showArchive ? [] : checkedItems} folder={tree.find(entry => entry.id === destination)}
       disabled={working || creatingProject || !!editorItem || !!progress} loading={loading} failed={failedToLoad}
       onApplied={(result, message) => {
         const previous = new Set(projectItems.map(item => item.id))
@@ -749,6 +792,14 @@ export default function App() {
         : <CopyPlus size={17} aria-hidden="true" />}
       {working ? 'Adding copies…' : editItems.length === 0 ? 'Add to project'
         : editItems.length === 1 ? 'Add copy to project' : `Add ${editItems.length} copies to project`}
+    </button>
+  )
+  const archiveButton = editItems.length > 0 && (
+    <button className="button button-secondary" type="button" disabled={archiving || loading || working || !!progress}
+      title={showArchive ? 'Return to the active Library' : 'Hide from the Library and keep originals and project copies'}
+      onClick={() => void archiveSelection()}>
+      {showArchive ? <Restore size={16} aria-hidden="true" /> : <Archive size={16} aria-hidden="true" />}
+      {showArchive ? 'Restore' : 'Archive'}{bulkMode ? ' ' + editItems.length : ''}
     </button>
   )
   const dropOverlay = dragging && !progress && (
@@ -808,6 +859,7 @@ export default function App() {
             toast.success(location ? 'Location saved.' : 'Location removed.')
           }} />
           {!bulkMode && preview && addToProjectButton}
+          {!bulkMode && archiveButton}
           {!project && <p className="text-xs text-muted">Select or create a project first.</p>}
           {projectError && <p className="text-xs text-muted">Open Project to retry loading project media.</p>}
         </section>
@@ -912,8 +964,26 @@ export default function App() {
                 )}
               </>}
               controls={<>
-                {items.length > 0 && <LibraryFilterControls filters={filters} labels={labels} onChange={setFilters}
+                {allItems.length > 0 && <LibraryFilterControls filters={filters} labels={labels} onChange={setFilters}
                   order={order} onOrder={setOrder} compact={compact} onCompact={setCompact} hasProject={Boolean(projectItems)} />}
+                {(allItems.length > 0 || showArchive) && (
+                  <div className="library-visibility">
+                    <div role="group" aria-label="Library view">
+                      <button type="button" className="library-action" aria-pressed={!showArchive}
+                        onClick={() => { if (showArchive) switchArchive(false) }}>Active</button>
+                      <button type="button" className="library-action" aria-pressed={showArchive}
+                        onClick={() => { if (!showArchive) switchArchive(true) }}>
+                        <Archive size={14} aria-hidden="true" /> Archived
+                        <span title="Across all folders">{archivedItems.length}</span>
+                      </button>
+                    </div>
+                    {projectItems && <label title={project?.name}>
+                      <input type="checkbox" checked={filters.membership === 'out'}
+                        onChange={event => setFilters({ ...filters, membership: event.target.checked ? 'out' : '' })} />
+                      Hide already added
+                    </label>}
+                  </div>
+                )}
                 {bulkMode && (
                   <div className="library-bulk">
                     <span role="status">{checkedItems.length} selected{hiddenCount > 0 && ` · ${hiddenCount} hidden`}</span>
@@ -939,7 +1009,7 @@ export default function App() {
               </>}
               ready={!loading && !failedToLoad} importing={Boolean(progress)}
               onNavigate={navigateFolder} onMove={moveLibraryItem} onDropImport={importDroppedFiles}
-              onDelete={deleteFromLibrary}
+              allowFolderDeletion={!showArchive} onDelete={deleteFromLibrary}
               onPreview={(id) => {
                 setSelectedId(id)
                 libraryPreviewTitle.current?.focus()
@@ -962,7 +1032,10 @@ export default function App() {
                   }}>Try again</button>
                 </div>
               )}
-              {!loading && !failedToLoad && folderItems.length === 0 && !hasSubfolders && (
+              {!loading && !failedToLoad && folderItems.length === 0 && !hasSubfolders && (showArchive || allItems.length > 0) && (
+                <p className="sidebar-message">{showArchive ? 'No archived files in this folder.' : 'No active files in this folder.'}</p>
+              )}
+              {!loading && !failedToLoad && !showArchive && !allItems.length && !hasSubfolders && (
                 <div className="library-empty">
                   <Images size={32} aria-hidden="true" />
                   <h2>{folderId ? 'This folder is empty' : 'Start your library'}</h2>
@@ -1001,8 +1074,8 @@ export default function App() {
                 )
               })}
             </LibraryExplorer>
-            {bulkMode && project && (visibleItems.length > 0 || editItems.length > 0) && (
-              <div className="library-submit">{addToProjectButton}</div>
+            {bulkMode && (editItems.length > 0 || (project && visibleItems.length > 0)) && (
+              <div className="library-submit">{archiveButton}{project && addToProjectButton}</div>
             )}
             <ImportNotice progress={progress} result={result} onDismiss={() => setResult(null)} />
           </main>

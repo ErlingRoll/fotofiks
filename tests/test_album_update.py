@@ -10,7 +10,7 @@ from unittest.mock import AsyncMock, patch
 from PIL import Image
 from starlette.exceptions import HTTPException
 
-from backend import album_sequence, album_update as update, navi, project_edits, project_media as media, shoot_jobs
+from backend import library_folders, album_sequence, album_update as update, navi, project_edits, project_media as media, shoot_jobs
 
 
 class AlbumUpdateTest(unittest.IsolatedAsyncioTestCase):
@@ -199,6 +199,18 @@ class AlbumUpdateTest(unittest.IsolatedAsyncioTestCase):
         self.assertFalse(self.prompts)
         with patch.object(update, "identity", return_value="same-as-album"):
             self.assertEqual((await self.request())["groups"], [])
+
+    async def test_archive_excludes_imports_from_album_candidates_until_restore(self):
+        key = self.keys[4]
+        with library_folders.write_transaction(self.library) as db:
+            library_folders.set_archived(db, [key], True)
+        self.assertEqual([g[0]["id"] for g in (await self.request())["groups"]], [self.keys[5]])
+        with self.assertRaises(HTTPException):
+            await self.start([[key]])
+        self.assertFalse(self.prompts)
+        with library_folders.write_transaction(self.library) as db:
+            library_folders.set_archived(db, [key], False)
+        self.assertEqual(len((await self.request())["groups"]), 2)
 
     async def test_pair_is_one_candidate_and_late_companion_is_skipped(self):
         self.records[5] = dict(self.records[5], extension=".arw")

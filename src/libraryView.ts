@@ -9,6 +9,10 @@ export type LibraryOrder = keyof typeof orders
 
 const collator = new Intl.Collator(undefined, { numeric: true, sensitivity: 'base' })
 
+export function isArchived(item: LibraryItem) {
+  return item.versions.some(file => file.archived)
+}
+
 export function orderLibrary(items: LibraryItem[], order: LibraryOrder) {
   // groupMedia preserves newest import first, including the arrival of a companion file.
   if (order === 'newest') return items
