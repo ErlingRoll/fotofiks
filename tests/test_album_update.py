@@ -10,7 +10,7 @@ from unittest.mock import AsyncMock, patch
 from PIL import Image
 from starlette.exceptions import HTTPException
 
-from backend import album_update as update, navi, project_edits, project_media as media, shoot_jobs
+from backend import album_sequence, album_update as update, navi, project_edits, project_media as media, shoot_jobs
 
 
 class AlbumUpdateTest(unittest.IsolatedAsyncioTestCase):
@@ -66,9 +66,11 @@ class AlbumUpdateTest(unittest.IsolatedAsyncioTestCase):
             return json.dumps({"edits": {"1": {"caption": "Utsikten", "adjustments": {"contrast": 7}}}})
         if "Technical review. " in prompt:
             return json.dumps({"approved": True, "message": "Skarp"})
-        self.assertIn("Album update review. ", prompt)
-        chapter = {} if "Omit chapter." in prompt else {"chapter": "Dalen"}
-        return json.dumps({"keep": self.keep, "message": "God overgang", **chapter})
+        if "Album sequence. " in prompt:
+            places = {"1": {"name": "Dalen", "evidence": "Skilt ved elven", "chapter": True}}
+            return json.dumps({"keep": self.keep, "places": places})
+        self.assertIn("Sequence proof. ", prompt)
+        return json.dumps({"verified": [1], "message": "God overgang"})
 
     async def request(self, method="GET", **body):
         req = AsyncMock(method=method, headers={"content-type": "application/json"}, query_params={})
@@ -90,7 +92,7 @@ class AlbumUpdateTest(unittest.IsolatedAsyncioTestCase):
         self.keep = [1]
         job = await self.start()
         self.assertEqual(job["state"], "ready", job["error"])
-        self.assertEqual(len(self.prompts), 5)
+        self.assertEqual(len(self.prompts), 6)
         self.assertEqual(media.list_items(self.project), self.items)
         self.assertEqual([p["offset"] for p in job["picks"]], [2])
         update.jobs.clear()
@@ -106,12 +108,88 @@ class AlbumUpdateTest(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(text["introduction"], "Helg")
         self.assertEqual(items[:2] + items[3:], self.items)
         self.assertEqual(items[2]["adjustments"]["contrast"], 7)
-        self.assertEqual(items[2]["caption"], "Utsikten")
+        self.assertEqual(items[2]["caption"], "")
         self.assertEqual(items[2]["chapter"], "Dalen")
         self.assertEqual(items[2]["palette"], "sand")
         self.assertEqual(len(list(self.project.parent.glob("*/project.json"))), 1)
         remaining = (await self.request())["groups"]
         self.assertEqual([g[0]["id"] for g in remaining], self.keys[-1:])
+
+    async def test_legacy_proposal_resumes_only_review_and_drops_unverified_text(self):
+        await self.start()
+        job = update.current(self.project)
+        job.sequenceReviewed = False
+        job.skipped = 3
+        for i, pick in enumerate(job.picks):
+            pick["edit"].update(title="Skyer", caption="Dagens siste lys", chapter="Kveld")
+            pick["taken"] = f"2025-04-0{i+1}T16:00:00"
+        job.save()
+        update.jobs.clear()
+        with self.assertRaises(HTTPException):
+            await self.request("PATCH", id=job.id, ids=self.keys[4:6])
+        with patch.object(navi, "saved_reply", side_effect=HTTPException(503, "offline")):
+            await self.request("POST", sequence=job.id)
+            await shoot_jobs.selecting.task
+        update.jobs.clear()
+        failed = (await self.request())["job"]
+        self.assertEqual(failed["state"], "failed")
+        self.assertEqual(failed["picks"], job.picks)
+        replies = [
+            {"keep": [1, 2], "places": {"1": {"name": "Dalen", "chapter": True, "evidence": "Uklart skilt"}}},
+            {"verified": [], "message": "To dager."},
+        ]
+        with patch.object(navi, "saved_reply", side_effect=list(map(json.dumps, replies))) as calls:
+            await self.request("POST", resume=job.id)
+            await shoot_jobs.selecting.task
+            self.assertEqual(calls.await_count, 2)
+        ready = (await self.request())["job"]
+        self.assertTrue(ready["sequenceReviewed"])
+        self.assertEqual(ready["skipped"], 3)
+        self.assertEqual(ready["reviewed"], job.reviewed)
+        edits = [p["edit"] for p in ready["picks"]]
+        self.assertEqual([e["chapter"] for e in edits], ["1. april", "2. april"])
+        self.assertTrue(all(not e["title"] and not e["caption"] for e in edits))
+        self.assertEqual(edits[0]["adjustments"]["contrast"], 7)
+        self.assertEqual(media.list_items(self.project), self.items)
+
+    async def test_overlapping_proofs_show_real_transitions_and_day_inside_batch(self):
+        photos = []
+        paths = {}
+        for n in range(1, 29):
+            photos.append(dict(id=str(n), edit={"title": "", "caption": "", "layout": "hero"}, offset=3,
+                               taken=f"2025-02-{1 if n < 16 else 2:02d}T11:00:00"))
+            paths[str(n)] = self.files[0][1]
+        replies = [
+            {"keep": list(range(1, 24)), "places": {
+                "8": {"name": "Fjellby", "evidence": "Skilt", "chapter": True},
+                "9": {"name": "Fjellby", "evidence": "Skilt", "chapter": False},
+                "10": {"name": "Nordbrua", "evidence": "Skilt", "chapter": False}}},
+            {"keep": [25, 26, 27, 28], "places": {}},
+            {"verified": [8, 9, 10], "message": "God rytme"},
+            {"verified": [], "message": "Fin slutt"},
+        ]
+        director = update.shoot.Director(update.Update(language="nb"), None, "", 28, {}, update=True)
+        with patch.object(navi, "saved_reply", side_effect=list(map(json.dumps, replies))), \
+                patch.object(album_sequence.album_book, "proof", wraps=album_sequence.album_book.proof) as proof:
+            kept, _ = await album_sequence.review(director, self.project, "Fjell", self.items, photos, paths)
+        sheets = [[row["id"] for row in call.args[1]] for call in proof.call_args_list]
+        self.assertEqual(sheets[0], ["old 3", *map(str, range(1, 27))])
+        self.assertEqual(sheets[1], ["22", "23", "25", "26", "27", "28"])
+        self.assertNotIn("24", sheets[2])
+        self.assertEqual(sheets[3][-5:], ["23", "25", "26", "27", "28"])
+        self.assertEqual([p["edit"]["chapter"] for p in kept if p["edit"]["chapter"]],
+                         ["1. februar", "Fjellby", "2. februar"])
+        self.assertEqual([p["edit"]["caption"] for p in kept if p["edit"]["caption"]], ["Nordbrua"])
+
+    def test_reject_unknown_numbers_and_prose(self):
+        for name in ("Et vakkert sted.", "12.345, 14.234", "En altfor lang tekst uten et stedsnavn"):
+            place = {"name": name, "chapter": True, "evidence": "skilt"}
+            with self.assertRaises(ValueError):
+                album_sequence.parse_plan({"keep": [1], "places": {"1": place}}, {1})
+        with self.assertRaises(ValueError):
+            album_sequence.parse_plan({"keep": [1, 25], "places": {}}, {25})
+        with self.assertRaises(ValueError):
+            album_sequence.verify({"verified": [1], "message": "OK"}, {})
 
     async def test_no_old_outtakes_or_existing_sources_even_if_reimported(self):
         self.records[0] = dict(self.records[0], importedAt=self.records[4]["importedAt"])

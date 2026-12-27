@@ -14,7 +14,7 @@ from starlette.concurrency import run_in_threadpool as local
 from starlette.exceptions import HTTPException
 from starlette.responses import JSONResponse, Response
 
-from . import (album_book, navi, navi_preview, navi_selection, navi_style, project_edits,
+from . import (album_book, album_sequence, navi, navi_selection, navi_style, project_edits,
                project_media as media, shoot, shoot_jobs, shoot_proof)
 from .capture import capture_key
 from .navi_progress import Journal, fingerprint
@@ -23,6 +23,7 @@ from .trip_history import camera_time
 
 @dataclass
 class Update(navi_selection.Selection):
+    sequenceReviewed: bool = False
     reviewed: list = field(default_factory=list)
     findings: list = field(default_factory=list)
 
@@ -130,118 +131,82 @@ def place(project, items, frames):
     return sorted(positions.items()), clocks
 
 
-def proof(project, title, items, offset, batch, edits):
-    """Show edited additions in situ between the locked neighbouring spreads."""
-    boundary = list(album_book.spreads(items[:offset]))[-1:] + list(album_book.spreads(items[offset:]))[:1]
-    paths = {str(f.number): f.picture("after") for f in batch}
-    rows = []
-    for spread in boundary:
-        for item in spread:
-            if item["kind"] != "image":
-                continue
-            key = item["id"]
-            path = batch[0].cache / (key + ".jpg")
-            if not path.exists():
-                with project_edits.render(media.original_path(project, item), item["adjustments"],
-                                          preview=True, overlay=item.get("overlay")) as image:
-                    shoot_proof.flatten(image).save(path, quality=92)
-            label = "old " + str(len(rows) + 1)
-            paths[label] = path
-            rows.append(dict(item, id=label))
-    split = sum(item["kind"] == "image" for item in boundary[0]) if offset else 0
-    palette, _ = album_book.theme(items) or ("paper", "serif")
-    additions = [dict(edits[f.number], id=str(f.number), layout="hero", palette=palette) for f in batch]
-    rows[split:split] = additions
-    with album_book.proof(title, rows, None, paths) as image:
-        return {"name": "update.jpg", "data": navi_preview.jpeg(image)}
-
-
-async def review(director, project, title, items, positions, clocks, edits, reasons):
-    job = director.job
+def additions(items, positions, clocks, edits, reasons, language):
     theme = album_book.theme(items)
-    picks, findings = [], []
-    completed = 0
+    picks, paths = [], {}
     for offset, frames in positions:
-        chapter = next((item["chapter"] for item in reversed(items[:offset]) if item.get("chapter")), "")
-        may_open = bool(theme and (offset == len(items) or items[offset].get("chapter")))
-        for batch in shoot.chunks(frames, 12):
-            job.progress("Reviewing the updated sequence", completed, len(edits))
-            numbers = [f.number for f in batch]
-            info = {n: [clocks[n].isoformat() if clocks[n] else None, edits[n]["caption"]] for n in numbers}
+        for frame in frames:
+            key = frame.source["id"]
+            edit = edits[frame.number].copy()
+            if theme:
+                edit.update(layout="hero", palette=theme[0], typography=theme[1])
+            if language:
+                edit["language"] = language
+            when = clocks[frame.number]
+            picks.append(dict(id=key, name=frame.source["name"], edit=edit, reason=reasons[key],
+                              offset=offset, taken=when.isoformat() if when else None))
+            paths[key] = frame.picture("after")
+    return picks, paths
 
-            def parse(data):
-                shoot.ensure(data.keys() <= {"keep", "chapter", "message"})
-                keep = data["keep"]
-                shoot.choose(keep, shoot.numbered(batch), len(batch), 0)
-                heading = media.read_text(data, "chapter", 64) if "chapter" in data else ""
-                shoot.ensure(not heading or (may_open and keep and "\n" not in heading))
-                return set(keep), heading, shoot.words(data, "message", 300)
 
-            keep, heading, finding = await director.ask("Album update review",
-                "Judge the proposed edited pages in sequence. Old neighbours are locked context. "
-                "Check rhythm, framing, color, repeats, captions and relevance. Keep only additions "
-                "that work here. Use the printed new numbers only, in their existing order. "
-                f"Current chapter: {shoot.compact(chapter)}. New numbers, capture times and captions: {shoot.compact(info)}. "
-                + ("Optionally open a new chapter at the first kept photo if the scene or day changes. "
-                   "Use chapter (max 64 characters). " if may_open else "Continue this section. Omit chapter. ")
-                + 'Return {"keep":[1,2],"message":"specific review, max 300 characters"}. Empty keep is OK.',
-                await local(proof, project, title, items, offset, batch, edits), parse,
-                correction="Keep only eligible numbers. Omit chapter if unavailable.")
-            findings.append(finding)
-            for frame in batch:
-                n = frame.number
-                if n not in keep:
-                    continue
-                if heading:
-                    chapter = heading
-                edit = edits[n].copy()
-                if theme:
-                    edit.update(layout="hero", palette=theme[0], typography=theme[1], chapter=heading)
-                if job.language:
-                    edit["language"] = job.language
-                picks.append(dict(id=frame.source["id"], name=frame.source["name"], edit=edit,
-                                  reason=reasons[frame.source["id"]], offset=offset, section=chapter,
-                                  taken=info[n][0]))
-                heading = ""
-            completed += len(batch)
-    return picks, findings
+def saved_preview(library, pick, target):
+    _, path = shoot_jobs.library_photo(library, pick["id"])
+    with project_edits.render(path, pick["edit"]["adjustments"], preview=True) as image:
+        shoot_proof.flatten(image).save(target, "JPEG", quality=90)
+
+
+async def develop(job, chat, prefs, director, project, library, groups, items, title, cache):
+    captures = await local(shoot_jobs.sources, library, groups, cache)
+    selector = navi_selection.Selector(job, chat, prefs, None)
+    selector.prefix += f"Existing album: {shoot.compact(title)}. Only new imports are eligible. "
+    if job.language == "nb":
+        selector.prefix += "Explain your choices in Norwegian Bokmål. "
+    selected = await selector.select(captures, None)
+    reasons = {row["id"]: row["reason"] for row in selected}
+    frames = [f for pair in captures for f in pair if f.source["id"] in reasons]
+    reviewed = [f.source["id"] for pair in captures if all(f.metrics for f in pair) for f in pair]
+    if not frames:
+        return [], {}, reviewed
+    positions, clocks = await local(place, project, items, frames)
+    ordered = [f for _, additions_at_offset in positions for f in additions_at_offset]
+    design = {"cover": "locked", "message": "Match the existing album and protect natural framing.",
+              "spreads": [{"photos": [f.number for f in ordered]}]}
+    edits = await director.develop(shoot.numbered(ordered), design)
+    picks, paths = additions(items, positions, clocks, edits, reasons, job.language)
+    return picks, paths, reviewed
 
 
 async def run(job, project, library, host, groups, items, title):
     try:
         with TemporaryDirectory(dir=project) as tmp:
-            captures = await local(shoot_jobs.sources, library, groups, Path(tmp))
+            cache = Path(tmp)
             prefs = await local(navi_style.preferences, project)
             chat = navi.ProjectChat(host, project, job._journal)
-            selector = navi_selection.Selector(job, chat, prefs, None)
-            selector.prefix += f"Existing album: {shoot.compact(title)}. Only new imports are eligible. "
-            if job.language == "nb":
-                selector.prefix += "Explain your choices in Norwegian Bokmål. "
-            selected = await selector.select(captures, None)
-            reasons = {row["id"]: row["reason"] for row in selected}
-            frames = [f for pair in captures for f in pair if f.source["id"] in reasons]
-            # Keep unreadable captures eligible on a later import review.
-            reviewed = [f.source["id"] for pair in captures if all(f.metrics for f in pair) for f in pair]
-            picks, findings = [], []
-            if frames:
-                positions, clocks = await local(place, project, items, frames)
-                ordered = [f for _, additions in positions for f in additions]
-                style = {"personal": prefs["notes"], "direction": prefs["direction"]}
-                if prefs["learning"]:
-                    style["choices"] = prefs["lessons"][:5]
-                    if prefs["albumLook"]:
-                        style["albumLook"] = prefs["albumLook"]
-                director = shoot.Director(job, chat, job.brief, len(frames), style, update=True)
-                language = {"nb": "Norwegian Bokmål", "en": "English"}.get(job.language, "the album's language")
-                director.prefix += (f"Album {shoot.compact(title)}. Use {language} for new headings and text. "
-                                    "Captions optional, only short supported place, object or event labels. "
-                                    "No sentences, invented locations or repeated titles. ")
-                design = {"cover": "locked", "message": "Match the existing album and protect natural framing.",
-                          "spreads": [{"photos": [f.number for f in ordered]}]}
-                edits = await director.develop(shoot.numbered(ordered), design)
-                picks, findings = await review(director, project, title, items, positions, clocks, edits, reasons)
+            style = {"personal": prefs["notes"], "direction": prefs["direction"]}
+            if prefs["learning"]:
+                style["choices"] = prefs["lessons"][:5]
+                if prefs["albumLook"]:
+                    style["albumLook"] = prefs["albumLook"]
+            director = shoot.Director(job, chat, job.brief, len(job.picks) or len(groups), style, update=True)
+            language = {"nb": "Norwegian Bokmål", "en": "English"}.get(job.language, "the album's language")
+            director.prefix += (f"Album {shoot.compact(title)}. Use {language}. Leave titles and captions empty "
+                                "during development. Final text is limited to confirmed place names. ")
+            if job.picks:
+                # Legacy proposals already completed selection and technical review.
+                # Keep the saved inputs intact across retries, cancellation and restarts.
+                picks, reviewed, paths = job.picks, job.reviewed, {}
+                for i, pick in enumerate(picks):
+                    job.progress("Preparing saved edits", i, len(picks))
+                    target = cache / f"edit-{i}.jpg"
+                    await local(saved_preview, library, pick, target)
+                    paths[pick["id"]] = target
+            else:
+                picks, paths, reviewed = await develop(job, chat, prefs, director, project, library,
+                                                       groups, items, title, cache)
+            picks, findings = await album_sequence.review(director, project, title, items, picks, paths)
             job.check()
         job.picks, job.findings, job.reviewed = picks, findings, reviewed
+        job.sequenceReviewed = True
         job.state = "ready"
     except HTTPException as error:
         job.state, job.error = ("cancelled", "") if job.cancelled else ("failed", str(error.detail))
@@ -297,23 +262,31 @@ def apply(project, library, job, ids):
 
 
 def preview(library, pick):
-    _, path = shoot_jobs.library_photo(library, pick["id"])
-    with project_edits.render(path, pick["edit"]["adjustments"], preview=True) as image:
-        out = BytesIO()
-        shoot_proof.flatten(image).save(out, "JPEG", quality=90)
-        return Response(out.getvalue(), media_type="image/jpeg", headers=shoot_jobs.NO_CACHE)
+    out = BytesIO()
+    saved_preview(library, pick, out)
+    return Response(out.getvalue(), media_type="image/jpeg", headers=shoot_jobs.NO_CACHE)
 
 
 async def start(project, library, records, body):
     items, cover, title, revision = await local(snapshot, project)
     host = navi.configured_host()
-    if "resume" in body:
+    if "resume" in body or "sequence" in body:
         job = current(project)
-        if not job or job.id != body["resume"] or job.revision != revision:
+        if not job or job.id != body.get("sequence", body.get("resume")) or job.revision != revision:
             raise HTTPException(409, "Album changed. Discard the proposal and review again.")
         groups = job._journal.inputs(host)["groups"]
         navi_selection.check_idle()
-        job.resume()
+        if "sequence" in body:
+            if job.state != "ready" or job.sequenceReviewed or not job.picks or getattr(job, "_applying", False):
+                raise HTTPException(409, "This proposal is no longer awaiting sequence review.")
+            job.state, job.stage = "running", "Preparing saved edits"
+            job.completed, job.total = 0, len(job.picks)
+            job.save()
+        else:
+            skipped = job.skipped
+            job.resume()
+            if job.picks:
+                job.skipped = skipped
     else:
         if body.get("items") != items or body.get("coverItemId") != cover:
             raise HTTPException(409, "Album changed. Reload the project.")
@@ -369,6 +342,8 @@ async def endpoint(request, project, library, records):
     else:
         if job.state != "ready":
             raise HTTPException(409, "Wait for Navi’s review.")
+        if job.picks and not job.sequenceReviewed:
+            raise HTTPException(409, "Review the saved sequence before adding these photos.")
         job._applying = True
         try:
             result = await local(apply, project, library, job, body.get("ids"))

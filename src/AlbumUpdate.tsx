@@ -26,6 +26,7 @@ interface Update {
   skipped: number
   error: string
   cancelled: boolean
+  sequenceReviewed: boolean
   picks: Pick[]
   findings: string[]
   brief: string
@@ -53,6 +54,7 @@ export default function AlbumUpdate({ project, items, coverItemId, disabled, onA
   const job = status?.job
   const running = job?.state === 'running'
   const ready = job?.state === 'ready'
+  const needsReview = ready && !job.sequenceReviewed && job.picks.length > 0
   const groups = status?.groups ?? []
   const selected = groups.filter(group => !excluded.has(group[0].id))
   const kept = job?.picks.filter(pick => !excluded.has(pick.id)) ?? []
@@ -163,6 +165,7 @@ export default function AlbumUpdate({ project, items, coverItemId, disabled, onA
               onChange={e => setBrief(e.target.value)} disabled={blocked} />
           </label>
           <p>Navi keeps your photos in order and preserves edits, captions and cover. She places new photos between spreads by capture time, then reviews the result.</p>
+          <p>Navi groups additions by day or place. She leaves captions blank unless she can identify a place.</p>
           <p className="navi-hint">This project’s Navi chat receives selected previews, detail crops, capture times, style, text and nearby album pages. Unchecked imports stay available for later.</p>
         </> : <>
           <h3>No new photos to review</h3>
@@ -171,7 +174,11 @@ export default function AlbumUpdate({ project, items, coverItemId, disabled, onA
           <h3>{job.cancelled ? 'Stopping…' : job.stage + ' · ' + job.completed + ' of ' + job.total}</h3>
           <progress max={job.total || 1} value={job.completed} />
           <p>{job.saved} replies saved. You can close this window and come back while Navi works.</p>
-        </div> : ready ? <>
+        </div> : needsReview ? <>
+          <h3>Review {job.picks.length} saved additions together</h3>
+          <p>Navi will check the sequence and chapter breaks using your saved edits. She’ll use confirmed place names and leave other captions blank.</p>
+          <p className="navi-hint">This sends edited previews, nearby pages, capture times and project preferences to this project’s Navi chat. You’ll see the revised proposal before anything is added.</p>
+        </> : ready ? <>
           <div>
             <h3>{job.picks.length ? kept.length + ' of ' + job.picks.length + ' additions selected' : 'No additions recommended'}</h3>
             <p className="navi-hint">Only checked photos will be added. Finishing marks this batch as reviewed, including skipped choices. Discard to keep it available.</p>
@@ -185,8 +192,8 @@ export default function AlbumUpdate({ project, items, coverItemId, disabled, onA
               <strong>{chapterStarts.has(pick.id) ? 'New chapter · ' + chapterStarts.get(pick.id) : pick.section}</strong>
               <small>{pick.offset ? 'After original photo ' + pick.offset : 'At the beginning'} · {pick.taken?.slice(0, 16).replace('T', ' ') || 'No capture time'}</small>
               {pick.edit.title && <span>{pick.edit.title}</span>}
-              {pick.edit.caption && <span>{pick.edit.caption}</span>}
-              <span className="navi-hint">{pick.reason}</span>
+              {pick.edit.caption && <span>Place · {pick.edit.caption}</span>}
+              <span className="navi-hint">Why Navi picked it · {pick.reason}</span>
             </label>
           </li>)}</ol>
         </> : <>
@@ -199,7 +206,9 @@ export default function AlbumUpdate({ project, items, coverItemId, disabled, onA
       <footer>
         {job && <button className="button button-secondary" type="button" disabled={blocked || (running && job.cancelled)}
           onClick={() => void send('DELETE', { id: job.id })}>{running ? 'Stop' : 'Discard'}</button>}
-        {ready && <button type="button" className="button button-primary" disabled={blocked}
+        {needsReview && <button type="button" className="button button-primary" disabled={blocked}
+          onClick={() => void send('POST', { sequence: job.id })}>Review sequence</button>}
+        {ready && !needsReview && <button type="button" className="button button-primary" disabled={blocked}
           onClick={() => void send('PATCH', { id: job.id, ids: kept.map(p => p.id) })}>
           {kept.length ? 'Add ' + kept.length + ' to album' : 'Mark reviewed'}
         </button>}
