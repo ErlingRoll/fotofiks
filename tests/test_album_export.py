@@ -331,6 +331,12 @@ class TripExportTests(unittest.TestCase):
             item = project_media.load_items(db)[0]
             item.update(chapter='Gardermoen', layout='opener', title='Test', caption='Flight')
             db.execute('UPDATE items SET record = ? WHERE id = ?', (json.dumps(item), item['id']))
+        texts = turprep.caption_rows(project)
+        self.assertEqual(len(texts), 117)
+        self.assertEqual(texts[0], dict(fotofiksId=item['id'], title='Gardermoen · Test', caption='Flight'))
+        self.assertEqual(texts[1]['title'], '')
+        self.assertEqual(turprep.album_text(dict(chapter='Øy', description='Æ', title='', caption='Å')),
+                         dict(title='Øy', caption='Æ\nÅ'))
         data = turprep.review(project, dict(trip='Asia/Tokyo'))
         self.assertFalse(data['rows'][0]['local'])
         self.assertTrue(data['rows'][1]['local'].startswith('2026-12-20 03:15:00'))

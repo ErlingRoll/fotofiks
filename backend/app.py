@@ -763,6 +763,11 @@ def get_album_asset(request: Request) -> Response:
     return album_export.album_asset(requested_project(request), request.path_params["asset_id"])
 
 
+def turprep_captions(request: Request) -> JSONResponse:
+    rows = turprep.caption_rows(requested_project(request))
+    return JSONResponse(rows, headers=album_export.NO_CACHE)
+
+
 async def review_trip_dates(request: Request) -> JSONResponse:
     options = await project_edits.read_payload(request)
     data = await run_in_threadpool(turprep.review, requested_project(request), options)
@@ -840,6 +845,7 @@ routes = [
     Route("/api/projects/{project_id}/album/cover", get_album_cover),
     Route("/api/projects/{project_id}/album/cover", update_album_cover, methods=['PATCH']),
     Route("/api/projects/{project_id}/album/assets/{asset_id}", get_album_asset),
+    Route("/api/projects/{project_id}/album/turprep/captions", turprep_captions),
     Route("/api/projects/{project_id}/album/turprep/review", review_trip_dates, methods=["POST"]),
     Route("/api/projects/{project_id}/album/turprep/export", export_trip_days, methods=["POST"]),
     Route("/api/projects/{project_id}/album/export", start_album_export, methods=["POST"]),

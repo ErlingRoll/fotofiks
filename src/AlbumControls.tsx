@@ -1,3 +1,4 @@
+import TurprepCaptions from './TurprepCaptions'
 import TurprepExport from './TurprepExport'
 import { useEffect, useRef, useState } from 'react'
 import { LuArrowDownToLine, LuEye, LuLoaderCircle, LuPencil, LuUndo2, LuX } from 'react-icons/lu'
@@ -208,6 +209,7 @@ export default function AlbumControls({ project, hasItems, disabled, revision, o
         }}>
           <LuArrowDownToLine size={17} aria-hidden="true" /> {busy ? 'Export progress' : 'Export album'}
         </button>
+        <TurprepCaptions key={base} base={base} disabled={disabled || !hasItems}/>
         <TurprepExport key={base + revision} base={base} disabled={disabled || !hasItems || busy} revision={revision}/>
       </div>
       <dialog className={`album-dialog${viewingPhoto ? ' album-dialog--photo' : ''}`} ref={dialog}

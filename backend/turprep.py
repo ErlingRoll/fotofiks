@@ -50,6 +50,21 @@ def validate(plan, snapshot, cover):
     return dates
 
 
+def album_text(item):
+    """Exactly the text a follower sees, including the start of a chapter."""
+    chapter = item.get("chapter", "")
+    return {
+        "title": " · ".join(filter(None, [chapter, item["title"]])),
+        "caption": "\n".join(filter(None, [item.get("description") if chapter else "", item["caption"]])),
+    }
+
+
+def caption_rows(project):
+    # No image decoding, file pinning, paths, EXIF or original filenames.
+    items, _ = project_media.album_contents(project)
+    return [dict(fotofiksId=item["id"], **album_text(item)) for item in items]
+
+
 def write_days(folder, title, snapshot, cover, job, media_writer, progress):
     groups = {}
     for item, path in snapshot:
@@ -66,8 +81,7 @@ def write_days(folder, title, snapshot, cover, job, media_writer, progress):
                 # Turprep also understands older exports with just h2 and p in each figure.
                 # Carry chapter starts into that display without modifying project text.
                 chapter = item.get("chapter", "")
-                row = dict(item, title=" · ".join(filter(None, [chapter, item["title"]])),
-                           caption="\n".join(filter(None, [item.get("description") if chapter else "", item["caption"]])))
+                row = dict(item, **album_text(item))
                 markup, url = media_writer(archive, folder, row, source, index, preview=job.quality == "preview")
                 if archive.getinfo(url).file_size > 50 * 1024**2:
                     raise HTTPException(400, f'{item["name"]} exceeds 50 MB. Try the smaller preview.')
